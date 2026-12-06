@@ -585,4 +585,164 @@ class UpdateCheckThrottleTest {
         assertNull(settingsRepository.getPendingUpdateInfo())
         assertFalse(fakePrefs.contains("pending_update_info_json"))
     }
+
+    @Test
+    fun testCheckForUpdates_apiRateLimited403_fallsBackToWebReleaseRedirect() {
+        val expectedAssetName = if (BuildConfig.DEBUG) "lumen-test-debug.apk" else "lumen-release.apk"
+        val fallbackClient = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                val req = chain.request()
+                val url = req.url.toString()
+                when {
+                    url == "https://api.github.com/repos/Reiux/lumen-android/releases/latest" -> {
+                        Response.Builder()
+                            .request(req)
+                            .protocol(Protocol.HTTP_1_1)
+                            .code(403)
+                            .message("rate limit exceeded")
+                            .body("""{"message":"API rate limit exceeded"}""".toResponseBody("application/json".toMediaType()))
+                            .build()
+                    }
+                    url == "https://github.com/Reiux/lumen-android/releases/latest" && req.method == "HEAD" -> {
+                        Response.Builder()
+                            .request(req)
+                            .protocol(Protocol.HTTP_1_1)
+                            .code(302)
+                            .message("Found")
+                            .header("Location", "https://github.com/Reiux/lumen-android/releases/tag/v1.4.0")
+                            .body(ByteArray(0).toResponseBody(null))
+                            .build()
+                    }
+                    url == "https://github.com/Reiux/lumen-android/releases/download/v1.4.0/$expectedAssetName" && req.method == "HEAD" -> {
+                        Response.Builder()
+                            .request(req)
+                            .protocol(Protocol.HTTP_1_1)
+                            .code(302)
+                            .message("Found")
+                            .header("Location", "https://release-assets.githubusercontent.com/lumen/$expectedAssetName")
+                            .body(ByteArray(0).toResponseBody(null))
+                            .build()
+                    }
+                    url == "https://raw.githubusercontent.com/Reiux/lumen-android/v1.4.0/.github/release-notes/v1.4.0.md" -> {
+                        Response.Builder()
+                            .request(req)
+                            .protocol(Protocol.HTTP_1_1)
+                            .code(200)
+                            .message("OK")
+                            .body("# Lumen 1.4.0\n- Fixed update check".toResponseBody("text/plain".toMediaType()))
+                            .build()
+                    }
+                    else -> fail("Unexpected request: ${req.method} $url").let { error("unreachable") }
+                }
+            })
+            .build()
+
+        val repo = UpdateRepository(fallbackClient)
+        val update = runBlocking { repo.checkForUpdates("1.3.4") }
+
+        assertNotNull(update)
+        assertEquals("1.4.0", update!!.versionName)
+        assertTrue(update.isUpdateAvailable)
+        assertEquals(
+            "https://github.com/Reiux/lumen-android/releases/download/v1.4.0/$expectedAssetName",
+            update.downloadUrl
+        )
+        assertEquals("# Lumen 1.4.0\n- Fixed update check", update.releaseNotes)
+    }
+
+    @Test
+    fun testCheckForUpdates_apiRateLimited403_upToDateWhenSameVersion() {
+        val expectedAssetName = if (BuildConfig.DEBUG) "lumen-test-debug.apk" else "lumen-release.apk"
+        val fallbackClient = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                val req = chain.request()
+                val url = req.url.toString()
+                when {
+                    url == "https://api.github.com/repos/Reiux/lumen-android/releases/latest" -> {
+                        Response.Builder()
+                            .request(req)
+                            .protocol(Protocol.HTTP_1_1)
+                            .code(403)
+                            .message("rate limit exceeded")
+                            .body("""{"message":"API rate limit exceeded"}""".toResponseBody("application/json".toMediaType()))
+                            .build()
+                    }
+                    url == "https://github.com/Reiux/lumen-android/releases/latest" -> {
+                        Response.Builder()
+                            .request(req)
+                            .protocol(Protocol.HTTP_1_1)
+                            .code(302)
+                            .message("Found")
+                            .header("Location", "https://github.com/Reiux/lumen-android/releases/tag/v1.3.4")
+                            .body(ByteArray(0).toResponseBody(null))
+                            .build()
+                    }
+                    url == "https://github.com/Reiux/lumen-android/releases/download/v1.3.4/$expectedAssetName" -> {
+                        Response.Builder()
+                            .request(req)
+                            .protocol(Protocol.HTTP_1_1)
+                            .code(302)
+                            .message("Found")
+                            .header("Location", "https://objects.githubusercontent.com/lumen/$expectedAssetName")
+                            .body(ByteArray(0).toResponseBody(null))
+                            .build()
+                    }
+                    else -> {
+                        // Missing release notes file should not fail the update check
+                        Response.Builder()
+                            .request(req)
+                            .protocol(Protocol.HTTP_1_1)
+                            .code(404)
+                            .message("Not Found")
+                            .body(ByteArray(0).toResponseBody(null))
+                            .build()
+                    }
+                }
+            })
+            .build()
+
+        val repo = UpdateRepository(fallbackClient)
+        val update = runBlocking { repo.checkForUpdates("1.3.4") }
+
+        assertNotNull(update)
+        assertEquals("1.3.4", update!!.versionName)
+        assertFalse(update.isUpdateAvailable)
+        assertEquals("", update.releaseNotes)
+    }
+
+    @Test
+    fun testCheckForUpdates_webFallbackRejectsUntrustedRedirectHost() {
+        val maliciousClient = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                val req = chain.request()
+                val url = req.url.toString()
+                when (url) {
+                    "https://api.github.com/repos/Reiux/lumen-android/releases/latest" -> {
+                        Response.Builder()
+                            .request(req)
+                            .protocol(Protocol.HTTP_1_1)
+                            .code(403)
+                            .message("rate limit exceeded")
+                            .body("{}".toResponseBody("application/json".toMediaType()))
+                            .build()
+                    }
+                    "https://github.com/Reiux/lumen-android/releases/latest" -> {
+                        Response.Builder()
+                            .request(req)
+                            .protocol(Protocol.HTTP_1_1)
+                            .code(302)
+                            .message("Found")
+                            .header("Location", "https://evil.example.com/Reiux/lumen-android/releases/tag/v9.9.9")
+                            .body(ByteArray(0).toResponseBody(null))
+                            .build()
+                    }
+                    else -> fail("Should not probe untrusted redirect: $url").let { error("unreachable") }
+                }
+            })
+            .build()
+
+        val repo = UpdateRepository(maliciousClient)
+        val update = runBlocking { repo.checkForUpdates("1.3.4") }
+        assertNull(update)
+    }
 }
