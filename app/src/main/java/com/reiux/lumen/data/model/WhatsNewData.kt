@@ -30,6 +30,20 @@ data class WhatsNewRelease(
 object WhatsNewCatalog {
     val releases: List<WhatsNewRelease> = listOf(
         WhatsNewRelease(
+            version = "1.3.5",
+            headerLabel = "v1.3.5",
+            items = listOf(
+                WhatsNewItem(
+                    id = "v135_updater_fallback",
+                    title = "Updater Rate-Limit Fallback",
+                    summary = "Falls back to GitHub's web release redirect when the API is rate-limited or unavailable.",
+                    detail = "When api.github.com returns HTTP 403, 429, or 5xx (common on shared IPs or CGNAT), Lumen now resolves the latest release tag via github.com's /releases/latest redirect, verifies the APK asset, and loads release notes best-effort so in-app update checks still work.",
+                    icon = Icons.Rounded.SystemUpdate,
+                    accent = WhatsNewAccent.PRIMARY
+                )
+            )
+        ),
+        WhatsNewRelease(
             version = "1.3.4",
             headerLabel = "v1.3.4",
             items = listOf(
