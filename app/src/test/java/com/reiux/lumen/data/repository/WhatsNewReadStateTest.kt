@@ -107,19 +107,19 @@ class WhatsNewReadStateTest {
     }
 
     @Test
-    fun releasesCatalogCoversFrom134DownTo100With15Releases() {
+    fun releasesCatalogCoversFrom135DownTo100With16Releases() {
         val versions = WhatsNewCatalog.releases.map { it.version }
         assertEquals(
             listOf(
-                "1.3.4", "1.3.3", "1.3.2", "1.3.1", "1.3.0",
+                "1.3.5", "1.3.4", "1.3.3", "1.3.2", "1.3.1", "1.3.0",
                 "1.2.1", "1.2.0",
                 "1.1.4", "1.1.3", "1.1.2", "1.1.1", "1.1.0",
                 "1.0.2", "1.0.1", "1.0.0"
             ),
             versions
         )
-        assertEquals(15, WhatsNewCatalog.releases.size)
-        assertEquals("1.3.4", WhatsNewCatalog.releases.first().version)
+        assertEquals(16, WhatsNewCatalog.releases.size)
+        assertEquals("1.3.5", WhatsNewCatalog.releases.first().version)
         assertEquals("1.0.0", WhatsNewCatalog.releases.last().version)
     }
 
@@ -127,29 +127,29 @@ class WhatsNewReadStateTest {
     fun shouldShowPostUpdateSheet_handlesOnboardingAndNormalizedVersions() {
         assertFalse(
             WhatsNewCatalog.shouldShowPostUpdateSheet(
-                currentAppVersion = "1.3.4-dev.abc1234.20261127",
+                currentAppVersion = "1.3.5-dev.abc1234.20261210",
                 lastSeenVersion = null,
                 hasCompletedOnboarding = false
             )
         )
         assertTrue(
             WhatsNewCatalog.shouldShowPostUpdateSheet(
-                currentAppVersion = "1.3.4-dev.abc1234.20261127",
+                currentAppVersion = "1.3.5-dev.abc1234.20261210",
                 lastSeenVersion = null,
                 hasCompletedOnboarding = true
             )
         )
         assertFalse(
             WhatsNewCatalog.shouldShowPostUpdateSheet(
-                currentAppVersion = "1.3.4-dev.abc1234.20261127",
-                lastSeenVersion = "1.3.4",
+                currentAppVersion = "1.3.5-dev.abc1234.20261210",
+                lastSeenVersion = "1.3.5",
                 hasCompletedOnboarding = true
             )
         )
         assertTrue(
             WhatsNewCatalog.shouldShowPostUpdateSheet(
-                currentAppVersion = "1.3.4-dev.abc1234.20261127",
-                lastSeenVersion = "1.3.3",
+                currentAppVersion = "1.3.5-dev.abc1234.20261210",
+                lastSeenVersion = "1.3.4",
                 hasCompletedOnboarding = true
             )
         )
@@ -159,13 +159,13 @@ class WhatsNewReadStateTest {
     fun setLastSeenWhatsNewVersion_normalizesAndRoundTripsAcrossReload() {
         assertNull(settingsRepository.getLastSeenWhatsNewVersion())
 
-        settingsRepository.setLastSeenWhatsNewVersion("1.3.4-dev.abc1234.20261127")
-        assertEquals("1.3.4", settingsRepository.getLastSeenWhatsNewVersion())
+        settingsRepository.setLastSeenWhatsNewVersion("1.3.5-dev.abc1234.20261210")
+        assertEquals("1.3.5", settingsRepository.getLastSeenWhatsNewVersion())
 
         val reloaded = SettingsRepository(
             context = DummyContext(),
             sharedPreferencesOverride = fakePrefs
         )
-        assertEquals("1.3.4", reloaded.getLastSeenWhatsNewVersion())
+        assertEquals("1.3.5", reloaded.getLastSeenWhatsNewVersion())
     }
 }

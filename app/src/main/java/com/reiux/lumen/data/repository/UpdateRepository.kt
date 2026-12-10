@@ -46,7 +46,10 @@ class UpdateRepository(
 
             val body = noRedirectClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
-                    LumenLogger.w("Updater") { "Failed to fetch updates: HTTP ${response.code}" }
+                    LumenLogger.w("Updater") { "Failed to fetch updates from GitHub API: HTTP ${response.code}" }
+                    if (response.code == 403 || response.code == 429 || response.code in 500..599) {
+                        return@withContext checkForUpdatesViaWebRedirect(currentVersion)
+                    }
                     return@withContext null
                 }
                 readBoundedUtf8String(response.body, MAX_RELEASE_JSON_BYTES) ?: return@withContext null
@@ -125,6 +128,118 @@ class UpdateRepository(
         } catch (e: Exception) {
             LumenLogger.e("Updater", tr = e) { "Error checking for updates: ${e.message}" }
             null
+        }
+    }
+
+    /**
+     * Fallback when api.github.com is rate-limited (HTTP 403/429 on shared IPs/CGNAT)
+     * or temporarily returning 5xx. Uses github.com's unthrottled /releases/latest 302
+     * redirect to discover the latest tag, verifies the expected APK asset via HEAD,
+     * and fetches release notes best-effort from raw.githubusercontent.com.
+     */
+    private fun checkForUpdatesViaWebRedirect(currentVersion: String): UpdateInfo? {
+        val latestRequest = Request.Builder()
+            .url(LATEST_RELEASE_WEB_URL)
+            .head()
+            .header("User-Agent", "Lumen-Android")
+            .build()
+
+        val rawTag = noRedirectClient.newCall(latestRequest).execute().use { response ->
+            if (response.code !in REDIRECT_STATUS_CODES) {
+                LumenLogger.w("Updater") { "Web release fallback failed: HTTP ${response.code}" }
+                return null
+            }
+            val location = response.header("Location") ?: return null
+            extractTagFromReleaseRedirect(response.request.url, location)
+        } ?: run {
+            LumenLogger.w("Updater") { "Web release fallback returned untrusted or malformed Location" }
+            return null
+        }
+
+        val latestVersion = rawTag.replaceFirst(Regex("^[vV]"), "").trim()
+        if (!isValidVersionName(latestVersion)) {
+            LumenLogger.w("Updater") { "Ignoring malformed fallback release tag" }
+            return null
+        }
+
+        val candidateApks = if (BuildConfig.DEBUG) {
+            listOf("lumen-test-debug.apk", "lumen-dev-debug.apk")
+        } else {
+            listOf("lumen-release.apk")
+        }
+
+        var downloadUrl = ""
+        for (apkName in candidateApks) {
+            val candidateUrl = "https://github.com$ALLOWED_RELEASE_PATH_PREFIX$rawTag/$apkName"
+            if (!isAllowedInitialDownloadUrl(candidateUrl)) continue
+            if (verifyReleaseAssetExists(candidateUrl)) {
+                downloadUrl = candidateUrl
+                break
+            }
+        }
+
+        val releaseNotes = fetchFallbackReleaseNotes(rawTag)
+        val hasUpdate = downloadUrl.isNotEmpty() && isNewerVersion(currentVersion, latestVersion)
+
+        LumenLogger.i("Updater") {
+            "Web fallback update check complete. Latest: $latestVersion, Current: $currentVersion, HasUpdate: $hasUpdate"
+        }
+
+        return UpdateInfo(
+            versionName = latestVersion,
+            releaseNotes = releaseNotes,
+            downloadUrl = downloadUrl,
+            isUpdateAvailable = hasUpdate,
+            expectedSha256 = null
+        )
+    }
+
+    private fun verifyReleaseAssetExists(assetUrl: String): Boolean {
+        val request = Request.Builder()
+            .url(assetUrl)
+            .head()
+            .header("User-Agent", "Lumen-Android")
+            .build()
+        return try {
+            noRedirectClient.newCall(request).execute().use { response ->
+                when {
+                    response.isSuccessful -> true
+                    response.code in REDIRECT_STATUS_CODES -> {
+                        val location = response.header("Location") ?: return false
+                        val resolved = response.request.url.resolve(location) ?: return false
+                        isAllowedRedirectUrl(resolved)
+                    }
+                    else -> false
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            LumenLogger.w("Updater") { "Fallback asset probe failed: ${e.message}" }
+            false
+        }
+    }
+
+    private fun fetchFallbackReleaseNotes(rawTag: String): String {
+        val notesUrl = "https://raw.githubusercontent.com/Reiux/lumen-android/$rawTag/.github/release-notes/$rawTag.md"
+        val parsed = notesUrl.toHttpUrlOrNull() ?: return ""
+        if (parsed.scheme != "https" || !parsed.host.equals("raw.githubusercontent.com", ignoreCase = true)) {
+            return ""
+        }
+        val request = Request.Builder()
+            .url(parsed)
+            .get()
+            .header("User-Agent", "Lumen-Android")
+            .build()
+        return try {
+            noRedirectClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return ""
+                readBoundedUtf8String(response.body, MAX_RELEASE_JSON_BYTES).orEmpty()
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            ""
         }
     }
 
@@ -282,7 +397,9 @@ class UpdateRepository(
         }
 
         private const val LATEST_RELEASE_API_URL = "https://api.github.com/repos/Reiux/lumen-android/releases/latest"
+        private const val LATEST_RELEASE_WEB_URL = "https://github.com/Reiux/lumen-android/releases/latest"
         private const val ALLOWED_RELEASE_PATH_PREFIX = "/Reiux/lumen-android/releases/download/"
+        private const val ALLOWED_RELEASE_TAG_PATH_PREFIX = "/Reiux/lumen-android/releases/tag/"
         private const val MAX_REDIRECTS = 5
         private val REDIRECT_STATUS_CODES = setOf(301, 302, 303, 307, 308)
         private val ALLOWED_REDIRECT_HOSTS = setOf(
@@ -300,6 +417,22 @@ class UpdateRepository(
                 !trimmed.contains('/') &&
                 !trimmed.contains('\\') &&
                 !trimmed.contains("..")
+        }
+
+        internal fun extractTagFromReleaseRedirect(requestUrl: HttpUrl, location: String): String? {
+            if (location.isBlank() || location.contains("..") || location.contains('\\')) return null
+            val resolved = requestUrl.resolve(location) ?: return null
+            if (resolved.scheme != "https") return null
+            if (!resolved.host.equals("github.com", ignoreCase = true)) return null
+            if (resolved.username.isNotEmpty() || resolved.password.isNotEmpty()) return null
+            if (resolved.pathSegments.any { it == "." || it == ".." }) return null
+            val encodedPath = resolved.encodedPath
+            if (!encodedPath.startsWith(ALLOWED_RELEASE_TAG_PATH_PREFIX)) return null
+            val rawTag = encodedPath.removePrefix(ALLOWED_RELEASE_TAG_PATH_PREFIX).trim()
+            if (rawTag.isEmpty() || rawTag.contains('/') || rawTag.contains('\\') || rawTag.contains("..")) {
+                return null
+            }
+            return rawTag
         }
 
         internal fun isAllowedInitialDownloadUrl(rawUrl: String): Boolean {
