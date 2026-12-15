@@ -1,21 +1,24 @@
-# Changelog
+# Lumen 1.3.6
 
-## v1.3.6
+A maintenance and reliability release that handles Android 14+ partial photo access cleanly, speeds up remote deduplication, and fixes several background sync, multi-account, and updater edge cases.
 
-### Android 14+ Partial Photo Access
-- Added `MediaPermissionState` (`Full`, `PartialOnly`, `None`) so Lumen distinguishes limited photo selection (`READ_MEDIA_VISUAL_USER_SELECTED`) from full media access on Android 14+.
-- Added a non-blocking banner on Backup, Device Folders, and Onboarding when only partial photo access is granted, with direct buttons to open App Settings or All Files access.
-- Updated Log Viewer diagnostics and Dev Diagnostics to flag partial-only access instead of reporting storage access as healthy.
-- Guarded background MediaStore watermark scans in `LumenApplication` and `FolderWatcherManager` so watermarks do not skip over newly captured photos while access is limited.
+---
 
-### Upload, Dedup & Sync Reliability
-- Narrowed `remoteDedupMutex` in `UploadRepository` to pace the 60ms request slot without blocking other upload workers during network calls.
-- Fixed a circuit-breaker gap where a `TOKEN_EXPIRED` retry that hit `SIGN_IN_REQUIRED`, `ACCOUNT_RESTRICTED`, or `RATE_LIMITED` could keep retrying remaining queued items instead of blocking the account.
-- Guarded `syncFoldersToAlbums` cleanup with an identity check (`albumSyncJob === job`) so a cancelled sync cannot wipe state for a newly started sync.
+### New Features & UI
+- **Android 14+ Partial Photo Access**: Added `MediaPermissionState` (`Full`, `PartialOnly`, `None`) so Lumen spots when Android only grants access to manually selected photos (`READ_MEDIA_VISUAL_USER_SELECTED`). When access is limited, **Backup**, **Device Folders**, and **Onboarding** now show a non-blocking banner with direct links to **App Settings** or **All Files Access**, and **Log Viewer** and **Dev Diagnostics** flag the limited permission with a **Fix** button.
+- **What's New Catalog**: Added `v1.3.6` release highlights for the post-update sheet and **What's New** history in **About**.
 
-### Multi-Account, Updater & Diagnostics
-- Synchronized `AccountRepository` state mutations and made `InMemorySharedPreferences` thread-safe.
-- Fixed `SettingsRepository.removeAccountData()` wiping `_recentAlbumsFlow` for other signed-in accounts.
-- Wired SHA-256 checksum extraction from release notes into `UpdateRepository.checkForUpdatesViaWebRedirect()`.
-- Added `SupervisorJob()` and 512 KB `.1` crash-log rotation in `LumenLogger`, moved crash-log reads off the main thread in `LogViewerDialog`, and moved `GooglePhotosClient.resolveAlbumInput` to a companion method so adding an album does not allocate a new `OkHttpClient` on the UI thread.
-- Cleared Compose `MutableCollectionMutableState` and `AutoboxingStateCreation` Lint warnings and all Kotlin compiler warnings in `LumenLogger`.
+---
+
+### Bug Fixes & Improvements
+- **Background Watermark Safety**: Guarded MediaStore watermark scans in `LumenApplication` and `FolderWatcherManager` so watermarks do not advance past newly captured photos while media access is partial or missing.
+- **Parallel Remote Dedup & Auth Circuit Breaker**: Narrowed `remoteDedupMutex` in `UploadRepository` to pace only the 60ms request slot instead of holding the lock across full network calls. Also caught `SIGN_IN_REQUIRED`, `ACCOUNT_RESTRICTED`, and `RATE_LIMITED` errors on `TOKEN_EXPIRED` retries so a blocked account stops immediately instead of retrying every queued item.
+- **Album Sync Restart Race**: Guarded `syncFoldersToAlbums` cleanup with an identity check (`albumSyncJob === job`) so cancelling an album sync and starting a new one no longer wipes the new sync's folder list.
+- **Multi-Account & Concurrency Fixes**: Synchronized `AccountRepository` state updates, made the `InMemorySharedPreferences` fallback thread-safe, and fixed `SettingsRepository.removeAccountData()` clearing `_recentAlbumsFlow` for other signed-in accounts.
+- **Updater Fallback Checksums**: Wired SHA-256 checksum extraction from release notes into `UpdateRepository.checkForUpdatesViaWebRedirect()`.
+- **Logger, UI Thread & Lint Cleanup**: Added `SupervisorJob()` and 512 KB `.1` rotation to `LumenLogger`, moved crash-log reads off the main thread in `LogViewerDialog`, moved `GooglePhotosClient.resolveAlbumInput` to a companion method so adding an album no longer allocates a new `OkHttpClient` on the UI thread, and cleared Compose `MutableCollectionMutableState`, `AutoboxingStateCreation`, and `LumenLogger` compiler warnings.
+
+---
+
+### Internationalization & Translations
+- **Synced Strings**: Added English and Indonesian (`values-in`) strings for the partial media access banner, limited permission status, and Fix actions.
