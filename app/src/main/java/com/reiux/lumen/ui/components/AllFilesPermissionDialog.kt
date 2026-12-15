@@ -1,11 +1,8 @@
 package com.reiux.lumen.ui.components
 
 import android.content.Context
-import android.content.Intent
-import android.net.Uri
 import android.os.Build
 import android.os.Environment
-import android.provider.Settings
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material3.MaterialTheme
@@ -14,6 +11,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import com.reiux.lumen.R
+import com.reiux.lumen.util.openAllFilesAccessSettings
 import java.io.File
 import java.util.Locale
 
@@ -32,24 +30,7 @@ fun AllFilesPermissionDialog(
         confirmText = stringResource(R.string.all_files_dialog_button),
         onConfirm = {
             val launched = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                try {
-                    val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
-                        data = Uri.parse("package:${context.packageName}")
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    }
-                    context.startActivity(intent)
-                    true
-                } catch (_: Exception) {
-                    try {
-                        val intent = Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION).apply {
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        }
-                        context.startActivity(intent)
-                        true
-                    } catch (_: Exception) {
-                        false
-                    }
-                }
+                context.openAllFilesAccessSettings()
             } else {
                 true
             }
@@ -164,6 +145,29 @@ fun isAllowedBackupFolderPath(folderPath: String): Boolean {
 
     return true
 }
+
+val StringListSaver: androidx.compose.runtime.saveable.Saver<List<String>, ArrayList<String>> =
+    androidx.compose.runtime.saveable.Saver(
+        save = { list -> ArrayList(list) },
+        restore = { restored -> restored.toList() }
+    )
+
+val NullableStringListSaver: androidx.compose.runtime.saveable.Saver<List<String>?, ArrayList<String>> =
+    androidx.compose.runtime.saveable.Saver(
+        save = { list ->
+            if (list == null) {
+                arrayListOf()
+            } else {
+                ArrayList<String>(list.size + 1).apply {
+                    add("1")
+                    addAll(list)
+                }
+            }
+        },
+        restore = { restored ->
+            if (restored.isEmpty()) null else restored.drop(1)
+        }
+    )
 
 val NullableBackupFolderSaver: androidx.compose.runtime.saveable.Saver<com.reiux.lumen.data.model.BackupFolder?, ArrayList<String>> =
     androidx.compose.runtime.saveable.Saver(

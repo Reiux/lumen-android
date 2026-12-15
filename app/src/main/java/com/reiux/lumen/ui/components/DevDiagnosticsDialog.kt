@@ -2,6 +2,8 @@ package com.reiux.lumen.ui.components
 
 import android.content.res.Configuration
 import android.os.Environment
+import com.reiux.lumen.util.MediaPermissionState
+import com.reiux.lumen.util.mediaPermissionState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -193,12 +195,26 @@ fun DevDiagnosticsDialog(
             // 5. Local Gallery Scan
             updateTest("storage", TestState.RUNNING, "Scanning standard camera paths...")
             try {
-                val dcim = File(Environment.getExternalStorageDirectory(), "DCIM/Camera")
-                if (dcim.exists() && dcim.canRead()) {
-                    val count = dcim.listFiles()?.count { it.isFile } ?: 0
-                    updateTest("storage", TestState.PASSED, "DCIM/Camera readable ($count files found)")
-                } else {
-                    updateTest("storage", TestState.PASSED, "Standard gallery paths accessible")
+                when (context.mediaPermissionState()) {
+                    MediaPermissionState.None -> {
+                        updateTest("storage", TestState.FAILED, "Media read permission is not granted (None)")
+                    }
+                    MediaPermissionState.PartialOnly -> {
+                        updateTest(
+                            "storage",
+                            TestState.FAILED,
+                            "Limited photo access only (PartialOnly) — new photos won't auto-back up"
+                        )
+                    }
+                    MediaPermissionState.Full -> {
+                        val dcim = File(Environment.getExternalStorageDirectory(), "DCIM/Camera")
+                        if (dcim.exists() && dcim.canRead()) {
+                            val count = dcim.listFiles()?.count { it.isFile } ?: 0
+                            updateTest("storage", TestState.PASSED, "DCIM/Camera readable ($count files found)")
+                        } else {
+                            updateTest("storage", TestState.PASSED, "Full media access granted")
+                        }
+                    }
                 }
             } catch (e: Exception) {
                 updateTest("storage", TestState.FAILED, "Storage error: ${e.message}")

@@ -1,5 +1,6 @@
 package com.reiux.lumen.data.repository
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.security.crypto.EncryptedSharedPreferences
@@ -27,6 +28,7 @@ class AccountRepository(
     }
     
     private val prefs: SharedPreferences = prefsPair.first
+    private val stateLock = Any()
 
     private val _isSecureStorageAvailable = MutableStateFlow(prefsPair.second)
     val isSecureStorageAvailable: StateFlow<Boolean> = _isSecureStorageAvailable.asStateFlow()
@@ -42,7 +44,7 @@ class AccountRepository(
         loadAccounts()
     }
 
-    private fun loadAccounts() {
+    private fun loadAccounts() = synchronized(stateLock) {
         val json = prefs.getString(KEY_ACCOUNTS, null)
         val selectedEmail = prefs.getString(KEY_SELECTED_ACCOUNT, null)
 
@@ -131,7 +133,7 @@ class AccountRepository(
         }
     }
 
-    private fun saveAccount(account: GoogleAccount) {
+    private fun saveAccount(account: GoogleAccount) = synchronized(stateLock) {
         val current = _accounts.value.toMutableList()
         val index = current.indexOfFirst { it.email.equals(account.email, ignoreCase = true) }
         if (index >= 0) {
@@ -146,7 +148,7 @@ class AccountRepository(
         persist(current, account.email)
     }
 
-    fun selectAccount(email: String) {
+    fun selectAccount(email: String) = synchronized(stateLock) {
         val account = _accounts.value.firstOrNull { it.email.equals(email, ignoreCase = true) }
         if (account != null) {
             prefs.edit().putString(KEY_SELECTED_ACCOUNT, account.email).apply()
@@ -154,7 +156,7 @@ class AccountRepository(
         }
     }
 
-    fun updateDisplayName(email: String, displayName: String) {
+    fun updateDisplayName(email: String, displayName: String) = synchronized(stateLock) {
         val current = _accounts.value.map {
             if (it.email.equals(email, ignoreCase = true)) {
                 it.copy(displayName = displayName.ifBlank { null })
@@ -163,7 +165,7 @@ class AccountRepository(
         persist(current, _selectedAccount.value?.email)
     }
 
-    fun updateAvatar(email: String, avatarPath: String?) {
+    fun updateAvatar(email: String, avatarPath: String?) = synchronized(stateLock) {
         val current = _accounts.value.map {
             if (it.email.equals(email, ignoreCase = true)) {
                 it.copy(avatarPath = avatarPath)
@@ -174,13 +176,15 @@ class AccountRepository(
 
     fun removeAccount(email: String) {
         authClient.invalidateCache(email)
-        val current = _accounts.value.filterNot { it.email.equals(email, ignoreCase = true) }
-        val newSelected = if (_selectedAccount.value?.email.equals(email, ignoreCase = true)) {
-            current.firstOrNull()?.email
-        } else {
-            _selectedAccount.value?.email
+        synchronized(stateLock) {
+            val current = _accounts.value.filterNot { it.email.equals(email, ignoreCase = true) }
+            val newSelected = if (_selectedAccount.value?.email.equals(email, ignoreCase = true)) {
+                current.firstOrNull()?.email
+            } else {
+                _selectedAccount.value?.email
+            }
+            persist(current, newSelected)
         }
-        persist(current, newSelected)
     }
 
     private fun persist(list: List<GoogleAccount>, selectedEmail: String?) {
@@ -266,6 +270,8 @@ class AccountRepository(
             }
         }
 
+        // commit() is intentional before deleteSharedPreferences() so clear() is flushed synchronously.
+        @SuppressLint("ApplySharedPref")
         internal fun migrateLegacyAccountsIfNeeded(
             unencryptedPrefs: SharedPreferences,
             encryptedPrefs: SharedPreferences,
@@ -313,17 +319,20 @@ class AccountRepository(
 }
 
 internal class InMemorySharedPreferences : SharedPreferences {
+    private val lock = Any()
     private val data = mutableMapOf<String, Any?>()
 
-    override fun getAll(): Map<String, *> = HashMap(data)
-    override fun getString(key: String, defValue: String?): String? = data[key] as? String ?: defValue
+    override fun getAll(): Map<String, *> = synchronized(lock) { HashMap(data) }
+    override fun getString(key: String, defValue: String?): String? = synchronized(lock) { data[key] as? String ?: defValue }
     @Suppress("UNCHECKED_CAST")
-    override fun getStringSet(key: String, defValues: Set<String>?): Set<String>? = data[key] as? Set<String> ?: defValues
-    override fun getInt(key: String, defValue: Int): Int = data[key] as? Int ?: defValue
-    override fun getLong(key: String, defValue: Long): Long = data[key] as? Long ?: defValue
-    override fun getFloat(key: String, defValue: Float): Float = data[key] as? Float ?: defValue
-    override fun getBoolean(key: String, defValue: Boolean): Boolean = data[key] as? Boolean ?: defValue
-    override fun contains(key: String): Boolean = data.containsKey(key)
+    override fun getStringSet(key: String, defValues: Set<String>?): Set<String>? = synchronized(lock) {
+        (data[key] as? Set<String>)?.let { HashSet(it) } ?: defValues
+    }
+    override fun getInt(key: String, defValue: Int): Int = synchronized(lock) { data[key] as? Int ?: defValue }
+    override fun getLong(key: String, defValue: Long): Long = synchronized(lock) { data[key] as? Long ?: defValue }
+    override fun getFloat(key: String, defValue: Float): Float = synchronized(lock) { data[key] as? Float ?: defValue }
+    override fun getBoolean(key: String, defValue: Boolean): Boolean = synchronized(lock) { data[key] as? Boolean ?: defValue }
+    override fun contains(key: String): Boolean = synchronized(lock) { data.containsKey(key) }
     override fun registerOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) {}
     override fun unregisterOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) {}
 
@@ -334,14 +343,20 @@ internal class InMemorySharedPreferences : SharedPreferences {
         private val removes = mutableSetOf<String>()
         private var clear = false
 
-        override fun putString(key: String, value: String?): SharedPreferences.Editor = apply { if (value == null) { removes.add(key); changes.remove(key) } else { changes[key] = value; removes.remove(key) } }
-        override fun putStringSet(key: String, values: Set<String>?): SharedPreferences.Editor = apply { if (values == null) { removes.add(key); changes.remove(key) } else { changes[key] = values; removes.remove(key) } }
-        override fun putInt(key: String, value: Int): SharedPreferences.Editor = apply { changes[key] = value; removes.remove(key) }
-        override fun putLong(key: String, value: Long): SharedPreferences.Editor = apply { changes[key] = value; removes.remove(key) }
-        override fun putFloat(key: String, value: Float): SharedPreferences.Editor = apply { changes[key] = value; removes.remove(key) }
-        override fun putBoolean(key: String, value: Boolean): SharedPreferences.Editor = apply { changes[key] = value; removes.remove(key) }
-        override fun remove(key: String): SharedPreferences.Editor = apply { removes.add(key); changes.remove(key) }
-        override fun clear(): SharedPreferences.Editor = apply { clear = true; changes.clear(); removes.clear() }
+        override fun putString(key: String, value: String?): SharedPreferences.Editor = synchronized(this) {
+            if (value == null) { removes.add(key); changes.remove(key) } else { changes[key] = value; removes.remove(key) }
+            this
+        }
+        override fun putStringSet(key: String, values: Set<String>?): SharedPreferences.Editor = synchronized(this) {
+            if (values == null) { removes.add(key); changes.remove(key) } else { changes[key] = HashSet(values); removes.remove(key) }
+            this
+        }
+        override fun putInt(key: String, value: Int): SharedPreferences.Editor = synchronized(this) { changes[key] = value; removes.remove(key); this }
+        override fun putLong(key: String, value: Long): SharedPreferences.Editor = synchronized(this) { changes[key] = value; removes.remove(key); this }
+        override fun putFloat(key: String, value: Float): SharedPreferences.Editor = synchronized(this) { changes[key] = value; removes.remove(key); this }
+        override fun putBoolean(key: String, value: Boolean): SharedPreferences.Editor = synchronized(this) { changes[key] = value; removes.remove(key); this }
+        override fun remove(key: String): SharedPreferences.Editor = synchronized(this) { removes.add(key); changes.remove(key); this }
+        override fun clear(): SharedPreferences.Editor = synchronized(this) { clear = true; changes.clear(); removes.clear(); this }
 
         override fun commit(): Boolean {
             apply()
@@ -349,9 +364,19 @@ internal class InMemorySharedPreferences : SharedPreferences {
         }
 
         override fun apply() {
-            if (clear) data.clear()
-            for (key in removes) data.remove(key)
-            for ((key, value) in changes) data[key] = value
+            val shouldClear: Boolean
+            val removesSnapshot: List<String>
+            val changesSnapshot: List<Pair<String, Any?>>
+            synchronized(this) {
+                shouldClear = clear
+                removesSnapshot = removes.toList()
+                changesSnapshot = changes.entries.map { it.key to it.value }
+            }
+            synchronized(lock) {
+                if (shouldClear) data.clear()
+                for (key in removesSnapshot) data.remove(key)
+                for ((key, value) in changesSnapshot) data[key] = value
+            }
         }
     }
 }

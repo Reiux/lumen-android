@@ -697,4 +697,12 @@
     <string name="dev_preview_whats_new_title">Pratinjau Lembar Yang Baru</string>
     <string name="dev_preview_whats_new_desc">Uji pop-up sorotan setelah pembaruan</string>
     <string name="action_more_options">Opsi lainnya</string>
+
+    <!-- Partial Media Access (Android 14+) -->
+    <string name="partial_media_access_title">Akses foto terbatas</string>
+    <string name="partial_media_access_desc">Android hanya mengizinkan Lumen melihat foto yang Anda pilih secara manual. Foto baru tidak akan dicadangkan otomatis sampai Anda mengizinkan akses penuh.</string>
+    <string name="partial_media_access_btn_settings">Buka Setelan Aplikasi</string>
+    <string name="partial_media_access_btn_all_files">Akses Semua File</string>
+    <string name="status_limited">Terbatas</string>
+    <string name="btn_fix">Perbaiki</string>
 </resources>

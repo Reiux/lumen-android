@@ -70,6 +70,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -95,8 +96,13 @@ import com.reiux.lumen.util.LogEntry
 import com.reiux.lumen.util.LogKind
 import com.reiux.lumen.util.LogLevel
 import com.reiux.lumen.util.LumenLogger
+import com.reiux.lumen.util.MediaPermissionState
 import com.reiux.lumen.util.UploadOutcome
+import com.reiux.lumen.util.mediaPermissionState
+import com.reiux.lumen.util.openAppPermissionsSettings
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
 
@@ -111,16 +117,21 @@ fun LogViewerDialog(
     val allLogs by LumenLogger.logs.collectAsState()
     val droppedEvents by LumenLogger.droppedEvents.collectAsState()
 
-    var selectedTab by remember { mutableStateOf(0) } // 0 = Activity, 1 = Problems, 2 = Raw
+    var selectedTab by remember { mutableIntStateOf(0) } // 0 = Activity, 1 = Problems, 2 = Raw
 
-    // Check for crash file
-    val crashLogFile = remember {
-        val dir = File(context.cacheDir, "logs")
-        val file = File(dir, "lumen_crash.log")
-        if (file.exists() && file.length() > 0) file else null
-    }
-    val cachedCrashText = remember(crashLogFile) {
-        try { crashLogFile?.readText() } catch (_: Exception) { null }
+    // Check for crash file off the Main thread
+    var crashLogFile by remember { mutableStateOf<File?>(null) }
+    var cachedCrashText by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(context) {
+        val (file, text) = withContext(Dispatchers.IO) {
+            val dir = File(context.cacheDir, "logs")
+            val candidate = File(dir, "lumen_crash.log")
+            val validFile = if (candidate.exists() && candidate.length() > 0) candidate else null
+            val content = try { validFile?.readText() } catch (_: Exception) { null }
+            validFile to content
+        }
+        crashLogFile = file
+        cachedCrashText = text
     }
     var showCrashReportDialog by remember { mutableStateOf(false) }
 
@@ -420,7 +431,7 @@ private fun BackupDiagnosticCheckCard(
     settings: BackupSettings?
 ) {
     var expanded by remember { mutableStateOf(false) }
-    var refreshTick by remember { mutableStateOf(0) }
+    var refreshTick by remember { mutableIntStateOf(0) }
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
@@ -438,18 +449,8 @@ private fun BackupDiagnosticCheckCard(
     val wifiOk = remember(settings?.wifiOnly, refreshTick) { settings?.wifiOnly != true || DeviceConditions.isWifiConnected(context) }
     val chargingOk = remember(settings?.chargingOnly, refreshTick) { settings?.chargingOnly != true || DeviceConditions.isDeviceCharging(context) }
     val batteryOptOk = remember(refreshTick) { DeviceConditions.isIgnoringBatteryOptimizations(context) }
-    val mediaPermOk = remember(refreshTick) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED ||
-                ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED ||
-                ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) == PackageManager.PERMISSION_GRANTED
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED ||
-                ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED
-        } else {
-            ContextCompat.checkSelfPermission(context, Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
-        }
-    }
+    val mediaPermState = remember(refreshTick) { context.mediaPermissionState() }
+    val mediaPermOk = mediaPermState.isFull
     val notifPermOk = remember(refreshTick) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
@@ -515,7 +516,16 @@ private fun BackupDiagnosticCheckCard(
                     DiagnosticCheckRow("Battery Optimization Exempt", batteryOptOk, "Tap to grant exemption.") {
                         DeviceConditions.requestIgnoreBatteryOptimizations(context)
                     }
-                    DiagnosticCheckRow("Storage/Media Permission", mediaPermOk, "Grant media permissions in Android Settings.")
+                    DiagnosticCheckRow(
+                        label = "Storage/Media Permission",
+                        passed = mediaPermOk,
+                        suggestion = if (mediaPermState == MediaPermissionState.PartialOnly) {
+                            "Only selected photos are allowed. Allow full access in Android Settings."
+                        } else {
+                            "Grant media permissions in Android Settings."
+                        },
+                        onFixAction = { context.openAppPermissionsSettings() }
+                    )
                     DiagnosticCheckRow("Notifications Permission", notifPermOk, "Grant notifications permission in Android Settings.")
                 }
             }

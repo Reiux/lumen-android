@@ -78,8 +78,9 @@ class FolderWatcherManager(
                 return@synchronized
             }
 
+        val permState = context.mediaPermissionState()
         LumenLogger.i(TAG) {
-            "Starting folder watchers (reason='$reason', count=${enabledFolders.size})"
+            "Starting folder watchers (reason='$reason', count=${enabledFolders.size}, mediaPermissionState=$permState)"
         }
 
         val mask = FileObserver.CLOSE_WRITE or FileObserver.MOVED_TO
@@ -256,6 +257,13 @@ class FolderWatcherManager(
 
     private suspend fun runMediaStoreWatermarkScan() {
         if (!settingsRepository.settings.value.autoBackupEnabled) return
+        val permState = context.mediaPermissionState()
+        if (permState != MediaPermissionState.Full) {
+            LumenLogger.w("Permissions") {
+                "Skipping MediaStore watermark scan: mediaPermissionState=$permState (requires Full)"
+            }
+            return
+        }
         val enabledFolders = settingsRepository.getAllFolders().filter { it.enabled && !it.accountEmail.isNullOrBlank() }
         if (enabledFolders.isEmpty()) {
             LumenLogger.d(TAG) { "MediaStore ContentObserver triggered, but zero folders are enabled. Ignoring." }

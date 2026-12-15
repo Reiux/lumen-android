@@ -697,4 +697,12 @@
     <string name="dev_preview_whats_new_title">Preview What\'s New Sheet</string>
     <string name="dev_preview_whats_new_desc">Test the post-update highlights popup</string>
     <string name="action_more_options">More options</string>
+
+    <!-- Partial Media Access (Android 14+) -->
+    <string name="partial_media_access_title">Limited photo access</string>
+    <string name="partial_media_access_desc">Android only lets Lumen see photos you manually selected. Newly captured photos won\'t auto-back up until you allow full access.</string>
+    <string name="partial_media_access_btn_settings">Open App Settings</string>
+    <string name="partial_media_access_btn_all_files">All Files Access</string>
+    <string name="status_limited">Limited</string>
+    <string name="btn_fix">Fix</string>
 </resources>

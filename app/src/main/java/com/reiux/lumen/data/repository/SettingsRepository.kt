@@ -1139,7 +1139,9 @@ class SettingsRepository(
         editor.remove(blockKey)
         editor.apply()
 
-        _recentAlbumsFlow.value = emptyList()
+        _recentAlbumsFlow.value = _recentAlbumsFlow.value.filterNot {
+            it.accountEmail?.trim()?.equals(cleanEmail, ignoreCase = true) == true
+        }
         LumenLogger.i("Settings") { "Purged persisted settings data for removed account ${LumenLogger.redact(cleanEmail)}" }
     }
 

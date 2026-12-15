@@ -30,6 +30,36 @@ data class WhatsNewRelease(
 object WhatsNewCatalog {
     val releases: List<WhatsNewRelease> = listOf(
         WhatsNewRelease(
+            version = "1.3.6",
+            headerLabel = "v1.3.6",
+            items = listOf(
+                WhatsNewItem(
+                    id = "v136_partial_photo_access",
+                    title = "Android 14+ Partial Photo Access",
+                    summary = "Detects limited photo access on Android 14+ and warns you before auto-backup misses new shots.",
+                    detail = "When Android only grants access to manually selected photos, auto-backup cannot see new pictures you take. Lumen now spots partial access on the Backup, Device Folders, Onboarding, and Diagnostics screens with a direct link to App Settings or All Files access, and pauses MediaStore watermark scans until full access is granted.",
+                    icon = Icons.Rounded.PermMedia,
+                    accent = WhatsNewAccent.PRIMARY
+                ),
+                WhatsNewItem(
+                    id = "v136_upload_stability",
+                    title = "Faster Dedup & Upload Stability",
+                    summary = "Unblocks parallel remote dedup checks, tightens auth error handling, and fixes album sync restarts.",
+                    detail = "Remote hash checks no longer lock other upload workers during network requests. If a refreshed token still hits a sign-in or rate-limit error, Lumen now blocks the account right away instead of retrying every queued item. Cancelling an album sync and starting a new one also no longer clears the new sync's folder list.",
+                    icon = Icons.Rounded.Speed,
+                    accent = WhatsNewAccent.SECONDARY
+                ),
+                WhatsNewItem(
+                    id = "v136_maintenance_fixes",
+                    title = "Multi-Account, Updater & Log Fixes",
+                    summary = "Keeps other accounts' recent albums intact, verifies web-fallback update checksums, and moves crash logs off the main thread.",
+                    detail = "Removing one account no longer clears recent albums for your other signed-in accounts, and concurrent account updates are now synchronized. The GitHub web-redirect updater fallback now extracts SHA-256 checksums from release notes, crash logs rotate at 512 KB and load in the background, and adding an album by link no longer spins up a new network client on the UI thread.",
+                    icon = Icons.Rounded.Build,
+                    accent = WhatsNewAccent.TERTIARY
+                )
+            )
+        ),
+        WhatsNewRelease(
             version = "1.3.5",
             headerLabel = "v1.3.5",
             items = listOf(

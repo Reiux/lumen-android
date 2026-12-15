@@ -88,7 +88,9 @@ import com.reiux.lumen.data.repository.AlbumSyncState
 import com.reiux.lumen.data.repository.SettingsRepository
 import com.reiux.lumen.ui.components.AddFolderDialog
 import com.reiux.lumen.ui.components.NullableBackupFolderSaver
+import com.reiux.lumen.ui.components.StringListSaver
 import com.reiux.lumen.ui.components.isAllowedBackupFolderPath
+import com.reiux.lumen.util.mediaPermissionState
 import com.reiux.lumen.ui.components.ExpressiveIconButton
 import com.reiux.lumen.ui.components.ExpressiveSwitch
 import com.reiux.lumen.ui.components.ExpressiveWavyIndeterminateProgress
@@ -131,7 +133,7 @@ fun FoldersScreen(
     val context = LocalContext.current
 
     LaunchedEffect(folders.isNotEmpty(), isMockMode) {
-        if (discoveredFolders.isEmpty() && folders.isNotEmpty() && (isMockMode || hasReadMediaPermission(context))) {
+        if (discoveredFolders.isEmpty() && folders.isNotEmpty() && (isMockMode || context.mediaPermissionState().hasAnyAccess)) {
             onDiscoverDeviceFolders()
         }
     }
@@ -142,7 +144,7 @@ fun FoldersScreen(
     var pendingFolderToAdd by rememberSaveable(stateSaver = NullableBackupFolderSaver) { mutableStateOf<BackupFolder?>(null) }
     var pendingFolderToToggle by rememberSaveable(stateSaver = NullableBackupFolderSaver) { mutableStateOf<BackupFolder?>(null) }
     // Encoded "path\u0000accountEmail" pairs to enable once All-Files access is confirmed granted.
-    var pendingEnableEncoded by rememberSaveable { mutableStateOf<ArrayList<String>>(arrayListOf()) }
+    var pendingEnableEncoded by rememberSaveable(stateSaver = StringListSaver) { mutableStateOf<List<String>>(emptyList()) }
     var returningFromPermission by rememberSaveable { mutableStateOf(false) }
 
     if (folderToEdit != null) {
@@ -186,10 +188,10 @@ fun FoldersScreen(
                 // add/enable a folder that can't be read yet: save the new folder DISABLED
                 // and defer all enables until the grant is verified on return.
                 pendingFolderToAdd?.let { onAddFolder(it.copy(enabled = false)) }
-                pendingEnableEncoded = ArrayList(buildList {
+                pendingEnableEncoded = buildList {
                     pendingFolderToAdd?.let { add("${it.path}\u0000${it.accountEmail.orEmpty()}") }
                     pendingFolderToToggle?.let { add("${it.path}\u0000${it.accountEmail.orEmpty()}") }
-                })
+                }
                 pendingFolderToAdd = null
                 pendingFolderToToggle = null
                 returningFromPermission = true
@@ -225,7 +227,7 @@ fun FoldersScreen(
                 } else {
                     Toast.makeText(context, context.getString(R.string.toast_all_files_permission_denied), Toast.LENGTH_SHORT).show()
                 }
-                pendingEnableEncoded = arrayListOf()
+                pendingEnableEncoded = emptyList()
                 returningFromPermission = false
             }
         }

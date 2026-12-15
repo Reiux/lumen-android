@@ -785,29 +785,7 @@ class GooglePhotosClient(
         true
     }
 
-    fun resolveAlbumInput(input: String): String {
-        val trimmed = input.trim()
-        if (trimmed.isBlank()) return ""
-
-        val keyRegex = Regex("AF1Qip[A-Za-z0-9_-]+")
-
-        // 1. Direct raw media key check
-        if (trimmed.startsWith("AF1Qip") || keyRegex.matches(trimmed)) {
-            val match = keyRegex.find(trimmed)
-            if (match != null) return match.value
-        }
-
-        // 2. Extracted from a URL
-        if (trimmed.startsWith("http://") || trimmed.startsWith("https://") || trimmed.contains("photos.google.com") || trimmed.contains("goo.gl")) {
-            val match = keyRegex.find(trimmed)
-            if (match != null) {
-                LumenLogger.d(TAG) { "Extracted album key from URL" }
-                return match.value
-            }
-        }
-
-        return trimmed
-    }
+    fun resolveAlbumInput(input: String): String = Companion.resolveAlbumInput(input)
 
     suspend fun listAlbums(bearerToken: String, opId: String? = null): List<GoogleAlbum> = withContext(Dispatchers.IO) {
         try {
@@ -879,6 +857,30 @@ class GooglePhotosClient(
         internal fun parseRetryAfterSeconds(headerValue: String?, defaultSeconds: Long): Long {
             val parsed = headerValue?.trim()?.toLongOrNull() ?: defaultSeconds
             return parsed.coerceIn(1L, 86400L)
+        }
+
+        fun resolveAlbumInput(input: String): String {
+            val trimmed = input.trim()
+            if (trimmed.isBlank()) return ""
+
+            val keyRegex = Regex("AF1Qip[A-Za-z0-9_-]+")
+
+            // 1. Direct raw media key check
+            if (trimmed.startsWith("AF1Qip") || keyRegex.matches(trimmed)) {
+                val match = keyRegex.find(trimmed)
+                if (match != null) return match.value
+            }
+
+            // 2. Extracted from a URL
+            if (trimmed.startsWith("http://") || trimmed.startsWith("https://") || trimmed.contains("photos.google.com") || trimmed.contains("goo.gl")) {
+                val match = keyRegex.find(trimmed)
+                if (match != null) {
+                    LumenLogger.d(TAG) { "Extracted album key from URL" }
+                    return match.value
+                }
+            }
+
+            return trimmed
         }
     }
 }

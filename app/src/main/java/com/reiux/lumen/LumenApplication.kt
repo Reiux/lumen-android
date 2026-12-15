@@ -15,6 +15,9 @@ import com.reiux.lumen.service.BackgroundUploadWorker
 import com.reiux.lumen.service.MediaContentJobService
 import com.reiux.lumen.service.UploadForegroundService
 import com.reiux.lumen.util.FolderWatcherManager
+import com.reiux.lumen.util.LumenLogger
+import com.reiux.lumen.util.MediaPermissionState
+import com.reiux.lumen.util.mediaPermissionState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -268,6 +271,14 @@ class LumenApplication : Application() {
                 if (allAccounts.isEmpty()) return@withLock
                 val settings = settingsRepository.settings.value
                 if (!settings.autoBackupEnabled) return@withLock
+
+                val permState = this@LumenApplication.mediaPermissionState()
+                if (permState != MediaPermissionState.Full) {
+                    LumenLogger.w("Permissions") {
+                        "Skipping background media scan: mediaPermissionState=$permState (requires Full to avoid advancing watermarks past unseen photos)"
+                    }
+                    return@withLock
+                }
 
                 val supportedExts = setOf(
                     "jpg", "jpeg", "png", "webp", "gif", "heic", "heif", "dng", "cr2", "nef", "arw",
