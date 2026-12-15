@@ -41,9 +41,9 @@
 
 **Additional Screens**
 
-| Idle State | Album Manager | Storage Settings | About Lumen |
+| Idle State | Device Folders | Album Manager | Storage Settings |
 | :---: | :---: | :---: | :---: |
-| <img src=".github/assets/screenshots/backup-idle.jpg" width="210" alt="Backup Idle" /> | <img src=".github/assets/screenshots/albums.jpg" width="210" alt="Album Manager" /> | <img src=".github/assets/screenshots/settings-storage.jpg" width="210" alt="Storage Settings" /> | <img src=".github/assets/screenshots/about.jpg" width="210" alt="About Screen" /> |
+| <img src=".github/assets/screenshots/backup-idle.jpg" width="210" alt="Backup Idle" /> | <img src=".github/assets/screenshots/device-folders.jpg" width="210" alt="Device Folders" /> | <img src=".github/assets/screenshots/albums.jpg" width="210" alt="Album Manager" /> | <img src=".github/assets/screenshots/settings-storage.jpg" width="210" alt="Storage Settings" /> |
 
 </details>
 
@@ -51,9 +51,9 @@
 
 ## Download & Verification
 
-Requires **Android 8.0 (API 26) or later**. Install directly from GitHub Releases or add Lumen to Obtainium in one tap.
+Requires **Android 8.0 (API 26) or later**. Install directly from GitHub Releases, **Orion Store**, or add Lumen to Obtainium in one tap.
 
-<p><a href="https://github.com/Reiux/lumen-android/releases/latest"><img src="https://img.shields.io/badge/GitHub-Releases-181717?style=for-the-badge&logo=github&logoColor=white" alt="Download from GitHub Releases" /></a> <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22com.reiux.lumen%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2FReiux%2Flumen-android%22%2C%22author%22%3A%22Reiux%22%2C%22name%22%3A%22Lumen%22%2C%22preferredApkIndex%22%3A0%2C%22additionalSettings%22%3A%22%7B%5C%22apkFilterRegEx%5C%22%3A%5C%22lumen-release%5C%5C.apk%5C%22%7D%22%7D"><img src="https://img.shields.io/badge/Add%20to-Obtainium-6C63FF?style=for-the-badge&logo=android&logoColor=white&labelColor=1E1B2E" alt="Add to Obtainium" /></a></p>
+<p><a href="https://github.com/Reiux/lumen-android/releases/latest"><img src="https://img.shields.io/badge/GitHub-Releases-181717?style=for-the-badge&logo=github&logoColor=white" alt="Download from GitHub Releases" /></a> <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22com.reiux.lumen%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2FReiux%2Flumen-android%22%2C%22author%22%3A%22Reiux%22%2C%22name%22%3A%22Lumen%22%2C%22preferredApkIndex%22%3A0%2C%22additionalSettings%22%3A%22%7B%5C%22apkFilterRegEx%5C%22%3A%5C%22lumen-release%5C%5C.apk%5C%22%7D%22%7D"><img src="https://img.shields.io/badge/Add%20to-Obtainium-6C63FF?style=for-the-badge&logo=android&logoColor=white&labelColor=1E1B2E" alt="Add to Obtainium" /></a> <a href="https://github.com/RookieEnough/Orion-Store"><img src="https://img.shields.io/badge/Get%20it%20on-Orion%20Store-3B82F6?style=for-the-badge&logo=android&logoColor=white&labelColor=1E1B2E" alt="Get it on Orion Store" /></a></p>
 
 | Build | Package ID | Purpose |
 |---|---|---|
