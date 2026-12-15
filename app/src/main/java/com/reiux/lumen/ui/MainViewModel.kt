@@ -223,7 +223,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         previousAccountEmail: String? = null
     ): com.reiux.lumen.data.network.GoogleAlbum {
         val accountEmail = targetAccountEmail ?: selectedAccount.value?.email ?: ""
-        val resolvedKey = com.reiux.lumen.data.network.GooglePhotosClient().resolveAlbumInput(keyOrUrl)
+        val resolvedKey = com.reiux.lumen.data.network.GooglePhotosClient.resolveAlbumInput(keyOrUrl)
         val titleToSave = nickname?.ifBlank { null } ?: resolvedKey.ifBlank { keyOrUrl.trim() }
 
         settingsRepo.saveAlbumMediaKey(accountEmail, titleToSave, resolvedKey, previousAccountEmail)

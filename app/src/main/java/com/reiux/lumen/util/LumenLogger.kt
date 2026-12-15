@@ -15,6 +15,7 @@ import com.reiux.lumen.BuildConfig
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -115,6 +116,7 @@ object LumenLogger {
     private const val MAX_IN_MEMORY_LOGS = 3000
     private const val ROTATING_FILE_COUNT = 5
     private const val MAX_FILE_SIZE_BYTES = 2L * 1024L * 1024L // 2 MB
+    private const val MAX_CRASH_LOG_BYTES = 512L * 1024L // 512 KB cap per crash log file
     private const val BATCH_EMIT_DELAY_MS = 250L
 
     private var nextId = 0L
@@ -142,7 +144,7 @@ object LumenLogger {
     private var logDir: File? = null
     private var currentFileIndex = 0
     private val fileLogLock = Any()
-    private val scope = CoroutineScope(Dispatchers.IO)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var snapshotJob: Job? = null
     private var batchEmitJob: Job? = null
     private var appContext: Context? = null
@@ -627,23 +629,23 @@ object LumenLogger {
     }
 
     // --- Standard Lazy Logging API ---
-    inline fun v(tag: String, opId: String? = null, tr: Throwable? = null, noinline msg: () -> String) {
+    fun v(tag: String, opId: String? = null, tr: Throwable? = null, msg: () -> String) {
         log(LogLevel.VERBOSE, tag, opId, tr, messageProvider = msg)
     }
 
-    inline fun d(tag: String, opId: String? = null, tr: Throwable? = null, noinline msg: () -> String) {
+    fun d(tag: String, opId: String? = null, tr: Throwable? = null, msg: () -> String) {
         log(LogLevel.DEBUG, tag, opId, tr, messageProvider = msg)
     }
 
-    inline fun i(tag: String, opId: String? = null, tr: Throwable? = null, noinline msg: () -> String) {
+    fun i(tag: String, opId: String? = null, tr: Throwable? = null, msg: () -> String) {
         log(LogLevel.INFO, tag, opId, tr, messageProvider = msg)
     }
 
-    inline fun w(tag: String, opId: String? = null, tr: Throwable? = null, noinline msg: () -> String) {
+    fun w(tag: String, opId: String? = null, tr: Throwable? = null, msg: () -> String) {
         log(LogLevel.WARN, tag, opId, tr, messageProvider = msg)
     }
 
-    inline fun e(tag: String, opId: String? = null, tr: Throwable? = null, noinline msg: () -> String) {
+    fun e(tag: String, opId: String? = null, tr: Throwable? = null, msg: () -> String) {
         log(LogLevel.ERROR, tag, opId, tr, messageProvider = msg)
     }
 
@@ -734,6 +736,15 @@ object LumenLogger {
         }
     }
 
+    private fun threadIdCompat(thread: Thread): Long {
+        return if (Build.VERSION.SDK_INT >= 36) {
+            thread.threadId()
+        } else {
+            @Suppress("DEPRECATION")
+            thread.id
+        }
+    }
+
     // --- Global Uncaught Exception Handler ---
     private val isCrashHandlerInstalled = AtomicBoolean(false)
     fun installCrashHandler() {
@@ -741,17 +752,27 @@ object LumenLogger {
             val originalHandler = Thread.getDefaultUncaughtExceptionHandler()
             Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
                 try {
+                    val tid = threadIdCompat(thread)
                     e("Crash", opId = "CRASH", tr = throwable) {
-                        "FATAL UNCAUGHT EXCEPTION on thread '${thread.name}' (id=${thread.id}): ${throwable.message}"
+                        "FATAL UNCAUGHT EXCEPTION on thread '${thread.name}' (id=$tid): ${throwable.message}"
                     }
                     if (isFileLoggingEnabled) {
                         synchronized(fileLogLock) {
                             logDir?.let { dir ->
                                 val crashFile = File(dir, "lumen_crash.log")
+                                if (crashFile.exists() && crashFile.length() >= MAX_CRASH_LOG_BYTES) {
+                                    val backupFile = File(dir, "lumen_crash.log.1")
+                                    if (backupFile.exists()) {
+                                        backupFile.delete()
+                                    }
+                                    if (!crashFile.renameTo(backupFile)) {
+                                        crashFile.delete()
+                                    }
+                                }
                                 FileWriter(crashFile, true).use { writer ->
                                     writer.appendLine("==========================================")
                                     writer.appendLine("LUMEN CRASH: ${SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US).format(Date())}")
-                                    writer.appendLine("Thread: ${redact(thread.name)} (id=${thread.id})")
+                                    writer.appendLine("Thread: ${redact(thread.name)} (id=$tid)")
                                     writer.appendLine("Message: ${redact(throwable.message ?: "null")}")
                                     writer.appendLine(redact(buildStackTraceString(throwable)))
                                     writer.appendLine("==========================================")

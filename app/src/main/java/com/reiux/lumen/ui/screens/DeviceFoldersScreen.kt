@@ -123,6 +123,11 @@ import com.reiux.lumen.ui.components.ExpressiveTonalButton
 import com.reiux.lumen.ui.components.ExpressiveWavyIndeterminateProgress
 import com.reiux.lumen.ui.components.FolderMediaTypeChip
 import com.reiux.lumen.ui.components.GroupPosition
+import com.reiux.lumen.ui.components.NullableStringListSaver
+import com.reiux.lumen.ui.components.PartialMediaAccessBanner
+import com.reiux.lumen.util.MediaPermissionState
+import com.reiux.lumen.util.mediaPermissionState
+import com.reiux.lumen.util.mediaReadPermissionsForSdk
 import com.reiux.lumen.ui.components.LocalFoldPosture
 import com.reiux.lumen.ui.components.TabletopSplitLayout
 import com.reiux.lumen.ui.components.groupPositionOf
@@ -164,7 +169,9 @@ fun DeviceFoldersScreen(
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
 
-    var hasMediaPermission by remember { mutableStateOf(isMockMode || hasReadMediaPermission(context)) }
+    var mediaPermissionState by remember(isMockMode) {
+        mutableStateOf(if (isMockMode) MediaPermissionState.Full else context.mediaPermissionState())
+    }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var sortModeName by rememberSaveable { mutableStateOf(DeviceFolderSort.RECENT.name) }
     val sortMode = remember(sortModeName) {
@@ -185,34 +192,40 @@ fun DeviceFoldersScreen(
 
     var showAllFilesDialog by rememberSaveable { mutableStateOf(false) }
     var pendingEnableFolderPath by rememberSaveable { mutableStateOf<String?>(null) }
-    var pendingAlbumAssignment by rememberSaveable { mutableStateOf<ArrayList<String>?>(null) }
+    var pendingAlbumAssignment by rememberSaveable(stateSaver = NullableStringListSaver) {
+        mutableStateOf<List<String>?>(null)
+    }
     var pendingEnableCustomFolder by rememberSaveable(stateSaver = NullableBackupFolderSaver) { mutableStateOf<BackupFolder?>(null) }
     var returningFromAllFiles by rememberSaveable { mutableStateOf(false) }
 
     val mediaPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) {
-        val granted = isMockMode || hasReadMediaPermission(context)
-        if (granted && hasMediaPermission) {
+        val nextState = if (isMockMode) MediaPermissionState.Full else context.mediaPermissionState()
+        if (nextState.hasAnyAccess && mediaPermissionState.hasAnyAccess) {
             onRefresh()
         }
-        hasMediaPermission = granted
+        mediaPermissionState = nextState
     }
 
-    LaunchedEffect(hasMediaPermission) {
-        if (hasMediaPermission) {
+    LaunchedEffect(mediaPermissionState) {
+        if (mediaPermissionState.hasAnyAccess) {
             onRefresh()
         }
     }
 
     val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner, discoveredFolders, targetAccount) {
+    DisposableEffect(lifecycleOwner, discoveredFolders, targetAccount, isMockMode) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                val nowGranted = isMockMode || hasReadMediaPermission(context)
-                if (nowGranted && !hasMediaPermission) {
-                    // Updating hasMediaPermission triggers LaunchedEffect(hasMediaPermission) once.
-                    hasMediaPermission = true
+                val nextState = if (isMockMode) MediaPermissionState.Full else context.mediaPermissionState()
+                val upgradedToFull = nextState == MediaPermissionState.Full &&
+                    mediaPermissionState == MediaPermissionState.PartialOnly
+                if (nextState != mediaPermissionState) {
+                    mediaPermissionState = nextState
+                }
+                if (upgradedToFull) {
+                    onRefresh()
                 }
                 if (returningFromAllFiles) {
                     returningFromAllFiles = false
@@ -377,7 +390,7 @@ fun DeviceFoldersScreen(
                 }
                 val wouldEnableRestricted = (existing == null || existing.enabled) && requiresAllFilesPermission(context, folder.path)
                 if (wouldEnableRestricted) {
-                    pendingAlbumAssignment = arrayListOf(folder.path, mode.name, customName ?: "", customNick ?: "")
+                    pendingAlbumAssignment = listOf(folder.path, mode.name, customName ?: "", customNick ?: "")
                     showAllFilesDialog = true
                 } else {
                     onAssignAlbum(folder, mode, customName, customNick, pickerEmail)
@@ -455,7 +468,7 @@ fun DeviceFoldersScreen(
                     Spacer(modifier = Modifier.width(4.dp))
                     ExpressiveIconButton(
                         onClick = onRefresh,
-                        enabled = hasMediaPermission && !isDiscovering,
+                        enabled = mediaPermissionState.hasAnyAccess && !isDiscovering,
                         colors = IconButtonDefaults.iconButtonColors()
                     ) {
                         if (isDiscovering) {
@@ -477,7 +490,7 @@ fun DeviceFoldersScreen(
             )
         }
     ) { innerPadding ->
-        if (!hasMediaPermission) {
+        if (mediaPermissionState == MediaPermissionState.None) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -523,18 +536,7 @@ fun DeviceFoldersScreen(
                         )
                         ExpressiveButton(
                             onClick = {
-                                val perms = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                                    arrayOf(
-                                        Manifest.permission.READ_MEDIA_IMAGES,
-                                        Manifest.permission.READ_MEDIA_VIDEO,
-                                        Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED
-                                    )
-                                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                    arrayOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO)
-                                } else {
-                                    arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
-                                }
-                                mediaPermissionLauncher.launch(perms)
+                                mediaPermissionLauncher.launch(mediaReadPermissionsForSdk())
                             },
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -586,6 +588,9 @@ fun DeviceFoldersScreen(
                                 .padding(vertical = 8.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically)
                         ) {
+                            if (mediaPermissionState == MediaPermissionState.PartialOnly) {
+                                PartialMediaAccessBanner()
+                            }
                             DeviceFoldersControls(
                                 searchQuery = searchQuery,
                                 onSearchQueryChange = { searchQuery = it },
@@ -643,6 +648,9 @@ fun DeviceFoldersScreen(
                             .verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
+                        if (mediaPermissionState == MediaPermissionState.PartialOnly) {
+                            PartialMediaAccessBanner()
+                        }
                         DeviceFoldersControls(
                             searchQuery = searchQuery,
                             onSearchQueryChange = { searchQuery = it },
@@ -689,6 +697,9 @@ fun DeviceFoldersScreen(
                         .padding(horizontal = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    if (mediaPermissionState == MediaPermissionState.PartialOnly) {
+                        PartialMediaAccessBanner()
+                    }
                     DeviceFoldersControls(
                         searchQuery = searchQuery,
                         onSearchQueryChange = { searchQuery = it },
@@ -1234,18 +1245,5 @@ private fun DeviceFolderCardItem(
                 }
             }
         }
-    }
-}
-
-internal fun hasReadMediaPermission(context: Context): Boolean {
-    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-        ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED ||
-            ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED ||
-            ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) == PackageManager.PERMISSION_GRANTED
-    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED ||
-            ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED
-    } else {
-        ContextCompat.checkSelfPermission(context, Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
     }
 }

@@ -122,7 +122,9 @@ class UploadRepository(
     private val accountRepository: AccountRepository? = null,
     private val authClient: GoogleAuthClient = GoogleAuthClient(),
     private val photosClient: GooglePhotosClient = GooglePhotosClient(),
-    private val hashCache: UploadHashCache = UploadHashCache(context)
+    private val hashCache: UploadHashCache = UploadHashCache(context),
+    private val isInternetAvailable: () -> Boolean = { DeviceConditions.isInternetAvailable(context) },
+    private val calculateSha1: suspend (File) -> com.reiux.lumen.util.Sha1Result = { FileHasher.calculateSha1(it) }
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var uploadJob: Job? = null
@@ -975,7 +977,7 @@ class UploadRepository(
             // Step 1: Hashing
             val hashStart = System.currentTimeMillis()
             val sha1Result = try {
-                FileHasher.calculateSha1(file)
+                calculateSha1(file)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -1024,33 +1026,19 @@ class UploadRepository(
 
             waitIfPaused()
             val remoteCheckStart = System.currentTimeMillis()
-            val existingMediaKey = remoteDedupMutex.withLock {
-                val elapsed = System.currentTimeMillis() - lastRemoteDedupTime
-                if (elapsed < 60) {
-                    delay(60 - elapsed)
-                }
-                lastRemoteDedupTime = System.currentTimeMillis()
-
-                try {
-                    photosClient.findRemoteMediaByHash(bearerToken, sha1Result.bytes, opId)
-                } catch (e: com.reiux.lumen.util.AuthFailureException) {
-                    if (e.kind == AuthFailureKind.TOKEN_EXPIRED) {
-                        authClient.invalidateCache(accountEmail)
-                        val freshToken = tokenProvider()
-                        photosClient.findRemoteMediaByHash(freshToken, sha1Result.bytes, opId)
-                    } else if (e.kind == AuthFailureKind.SIGN_IN_REQUIRED || e.kind == AuthFailureKind.ACCOUNT_RESTRICTED || e.kind == AuthFailureKind.RATE_LIMITED) {
-                        triggerAccountBlock(accountEmail, e.kind, e.rawDetail, e.retryAfterSec)
-                        throw e
-                    } else null
-                } catch (e: Exception) {
-                    if (e is CancellationException) throw e
+            val existingMediaKey = findRemoteMediaByHashWithRateLimit(
+                tokenProvider = tokenProvider,
+                bearerToken = bearerToken,
+                accountEmail = accountEmail,
+                sha1Bytes = sha1Result.bytes,
+                opId = opId,
+                onNetworkError = { e ->
                     val remoteCheckDuration = System.currentTimeMillis() - remoteCheckStart
                     LumenLogger.w("UploadEngine", opId = opId, tr = e) {
                         "Remote dedup check network error durationMs=$remoteCheckDuration: ${e.message}"
                     }
-                    null
                 }
-            }
+            )
             val remoteCheckDuration = System.currentTimeMillis() - remoteCheckStart
             waitIfPaused()
 
@@ -1439,7 +1427,7 @@ class UploadRepository(
                 return
             }
 
-            if (!DeviceConditions.isInternetAvailable(context)) {
+            if (!isInternetAvailable()) {
                 LumenLogger.w("AlbumSync") { "Cannot sync albums: no internet connection" }
                 return
             }
@@ -1453,7 +1441,8 @@ class UploadRepository(
                 return
             }
 
-            albumSyncJob = scope.launch {
+            lateinit var job: Job
+            job = scope.launch(start = CoroutineStart.LAZY) {
                 val opId = "als_${UUID.randomUUID().toString().take(8)}"
                 var totalMatched = 0
                 var totalAdded = 0
@@ -1519,7 +1508,7 @@ class UploadRepository(
                             }
 
                             try {
-                                val sha1 = FileHasher.calculateSha1(readable)
+                                val sha1 = calculateSha1(readable)
                                 var mediaKey = hashCache.get(account.email, sha1.base64, readable.length())
 
                                 if (mediaKey.isNullOrEmpty()) {
@@ -1530,29 +1519,13 @@ class UploadRepository(
                                         throw e
                                     }
 
-                                    mediaKey = remoteDedupMutex.withLock {
-                                        val elapsed = System.currentTimeMillis() - lastRemoteDedupTime
-                                        if (elapsed < 60) {
-                                            delay(60 - elapsed)
-                                        }
-                                        lastRemoteDedupTime = System.currentTimeMillis()
-
-                                        try {
-                                            photosClient.findRemoteMediaByHash(bearerToken, sha1.bytes, opId)
-                                        } catch (e: com.reiux.lumen.util.AuthFailureException) {
-                                            if (e.kind == AuthFailureKind.TOKEN_EXPIRED) {
-                                                authClient.invalidateCache(account.email)
-                                                val freshToken = tokenProvider()
-                                                photosClient.findRemoteMediaByHash(freshToken, sha1.bytes, opId)
-                                            } else if (e.kind == AuthFailureKind.SIGN_IN_REQUIRED ||
-                                                e.kind == AuthFailureKind.ACCOUNT_RESTRICTED ||
-                                                e.kind == AuthFailureKind.RATE_LIMITED
-                                            ) {
-                                                triggerAccountBlock(account.email, e.kind, e.rawDetail, e.retryAfterSec)
-                                                throw e
-                                            } else null
-                                        } catch (e: Exception) {
-                                            if (e is CancellationException) throw e
+                                    mediaKey = findRemoteMediaByHashWithRateLimit(
+                                        tokenProvider = tokenProvider,
+                                        bearerToken = bearerToken,
+                                        accountEmail = account.email,
+                                        sha1Bytes = sha1.bytes,
+                                        opId = opId,
+                                        onNetworkError = { e ->
                                             LumenLogger.log(
                                                 level = LogLevel.WARN,
                                                 tag = "AlbumSync",
@@ -1562,9 +1535,8 @@ class UploadRepository(
                                             ) {
                                                 "Remote lookup failed for '${scanned.file.name}': ${e.message}"
                                             }
-                                            null
                                         }
-                                    }
+                                    )
 
                                     if (!mediaKey.isNullOrEmpty()) {
                                         hashCache.put(
@@ -1650,11 +1622,72 @@ class UploadRepository(
                     )
                 } finally {
                     synchronized(albumSyncJobLock) {
-                        pendingSyncFolders.clear()
-                        albumSyncJob = null
+                        if (albumSyncJob === job) {
+                            pendingSyncFolders.clear()
+                            albumSyncJob = null
+                        }
                     }
                 }
             }
+            albumSyncJob = job
+            job.start()
+        }
+    }
+
+    private suspend fun findRemoteMediaByHashWithRateLimit(
+        tokenProvider: suspend () -> String,
+        bearerToken: String,
+        accountEmail: String,
+        sha1Bytes: ByteArray,
+        opId: String,
+        onNetworkError: (Exception) -> Unit
+    ): String? {
+        val waitMs = remoteDedupMutex.withLock {
+            val now = System.currentTimeMillis()
+            val elapsed = now - lastRemoteDedupTime
+            val needed = if (elapsed < 60) 60 - elapsed else 0L
+            lastRemoteDedupTime = now + needed
+            needed
+        }
+        if (waitMs > 0) {
+            delay(waitMs)
+        }
+
+        return try {
+            photosClient.findRemoteMediaByHash(bearerToken, sha1Bytes, opId)
+        } catch (e: com.reiux.lumen.util.AuthFailureException) {
+            if (e.kind == AuthFailureKind.TOKEN_EXPIRED) {
+                authClient.invalidateCache(accountEmail)
+                try {
+                    val freshToken = tokenProvider()
+                    photosClient.findRemoteMediaByHash(freshToken, sha1Bytes, opId)
+                } catch (retryErr: com.reiux.lumen.util.AuthFailureException) {
+                    if (retryErr.kind == AuthFailureKind.SIGN_IN_REQUIRED ||
+                        retryErr.kind == AuthFailureKind.ACCOUNT_RESTRICTED ||
+                        retryErr.kind == AuthFailureKind.RATE_LIMITED
+                    ) {
+                        triggerAccountBlock(accountEmail, retryErr.kind, retryErr.rawDetail, retryErr.retryAfterSec)
+                        throw retryErr
+                    }
+                    null
+                } catch (retryErr: Exception) {
+                    if (retryErr is CancellationException) throw retryErr
+                    onNetworkError(retryErr)
+                    null
+                }
+            } else if (e.kind == AuthFailureKind.SIGN_IN_REQUIRED ||
+                e.kind == AuthFailureKind.ACCOUNT_RESTRICTED ||
+                e.kind == AuthFailureKind.RATE_LIMITED
+            ) {
+                triggerAccountBlock(accountEmail, e.kind, e.rawDetail, e.retryAfterSec)
+                throw e
+            } else {
+                null
+            }
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            onNetworkError(e)
+            null
         }
     }
 

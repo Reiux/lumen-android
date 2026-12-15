@@ -169,16 +169,28 @@ class UpdateRepository(
         }
 
         var downloadUrl = ""
+        var selectedAssetName = ""
         for (apkName in candidateApks) {
             val candidateUrl = "https://github.com$ALLOWED_RELEASE_PATH_PREFIX$rawTag/$apkName"
             if (!isAllowedInitialDownloadUrl(candidateUrl)) continue
             if (verifyReleaseAssetExists(candidateUrl)) {
                 downloadUrl = candidateUrl
+                selectedAssetName = apkName
                 break
             }
         }
 
         val releaseNotes = fetchFallbackReleaseNotes(rawTag)
+        var resolvedSha256: String? = null
+        if (downloadUrl.isNotEmpty() && selectedAssetName.isNotEmpty()) {
+            val sha256Hex = extractExpectedSha256(JSONObject(), selectedAssetName, releaseNotes)
+            resolvedSha256 = sha256Hex
+            if (sha256Hex != null) {
+                expectedSha256ByUrl[downloadUrl] = sha256Hex
+            } else {
+                expectedSha256ByUrl.remove(downloadUrl)
+            }
+        }
         val hasUpdate = downloadUrl.isNotEmpty() && isNewerVersion(currentVersion, latestVersion)
 
         LumenLogger.i("Updater") {
@@ -190,7 +202,7 @@ class UpdateRepository(
             releaseNotes = releaseNotes,
             downloadUrl = downloadUrl,
             isUpdateAvailable = hasUpdate,
-            expectedSha256 = null
+            expectedSha256 = resolvedSha256
         )
     }
 
