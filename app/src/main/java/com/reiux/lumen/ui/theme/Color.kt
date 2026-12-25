@@ -384,6 +384,50 @@ val NewYrDark = darkColorScheme(
     surfaceContainerHighest = Color(0xFF28334C)
 )
 
+val HardenedLight = lightColorScheme(
+    primary = Color(0xFF2C5270),
+    onPrimary = Color(0xFFFFFFFF),
+    primaryContainer = Color(0xFFD6E5F2),
+    onPrimaryContainer = Color(0xFF0B2032),
+    secondary = Color(0xFF1E6B4B),
+    onSecondary = Color(0xFFFFFFFF),
+    secondaryContainer = Color(0xFFC8EBD9),
+    onSecondaryContainer = Color(0xFF042216),
+    tertiary = Color(0xFF4F5D6B),
+    onTertiary = Color(0xFFFFFFFF),
+    tertiaryContainer = Color(0xFFDFE6EE),
+    onTertiaryContainer = Color(0xFF16202A),
+    background = Color(0xFFF5F7FA),
+    surface = Color(0xFFF5F7FA),
+    surfaceContainerLowest = Color(0xFFFFFFFF),
+    surfaceContainerLow = Color(0xFFEDF1F5),
+    surfaceContainer = Color(0xFFE6EBF0),
+    surfaceContainerHigh = Color(0xFFDEE4EB),
+    surfaceContainerHighest = Color(0xFFD6DDE6)
+)
+
+val HardenedDark = darkColorScheme(
+    primary = Color(0xFF8AB4D6),
+    onPrimary = Color(0xFF0A2438),
+    primaryContainer = Color(0xFF1A3A54),
+    onPrimaryContainer = Color(0xFFD6E5F2),
+    secondary = Color(0xFF6ED2A0),
+    onSecondary = Color(0xFF003821),
+    secondaryContainer = Color(0xFF134D34),
+    onSecondaryContainer = Color(0xFFC8EBD9),
+    tertiary = Color(0xFFB4C0CE),
+    onTertiary = Color(0xFF222C36),
+    tertiaryContainer = Color(0xFF35414E),
+    onTertiaryContainer = Color(0xFFDFE6EE),
+    background = Color(0xFF0A0C0F),
+    surface = Color(0xFF0A0C0F),
+    surfaceContainerLowest = Color(0xFF06080A),
+    surfaceContainerLow = Color(0xFF101318),
+    surfaceContainer = Color(0xFF161A20),
+    surfaceContainerHigh = Color(0xFF1E232B),
+    surfaceContainerHighest = Color(0xFF272D37)
+)
+
 data class ColorPreset(
     val name: String,
     val previewPrimary: Color,

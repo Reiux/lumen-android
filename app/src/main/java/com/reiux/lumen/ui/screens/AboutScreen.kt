@@ -553,51 +553,67 @@ private fun DebugToolsGroup(
                 onToggleSaveLogs(next)
             }
 
-            Surface(
-                onClick = { toggleLogs(!saveLogsEnabled) },
-                modifier = Modifier.fillMaxWidth(),
-                shape = switchShape,
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                interactionSource = switchInteractionSource
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+            if (com.reiux.lumen.util.HardenedModePolicy.isEnabled) {
+                HardenedLockedRow(
+                    title = stringResource(R.string.about_save_logs_title),
+                    subtitle = stringResource(R.string.hardened_mode_logs_locked),
+                    position = GroupPosition.Top
+                )
+            } else {
+                Surface(
+                    onClick = { toggleLogs(!saveLogsEnabled) },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = switchShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    interactionSource = switchInteractionSource
                 ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 16.dp)) {
-                        Text(
-                            text = stringResource(R.string.about_save_logs_title),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = stringResource(R.string.about_save_logs_desc),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 16.dp)) {
+                            Text(
+                                text = stringResource(R.string.about_save_logs_title),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = stringResource(R.string.about_save_logs_desc),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        ExpressiveSwitch(
+                            checked = saveLogsEnabled,
+                            onCheckedChange = toggleLogs
                         )
                     }
-
-                    ExpressiveSwitch(
-                        checked = saveLogsEnabled,
-                        onCheckedChange = toggleLogs
-                    )
                 }
             }
 
-            AboutActionRow(
-                icon = Icons.Rounded.UploadFile,
-                title = stringResource(R.string.about_export_logs_title),
-                subtitle = stringResource(R.string.about_export_logs_desc),
-                position = GroupPosition.Middle,
-                onClick = {
-                    LumenLogger.exportLogs(context)
-                }
-            )
+            if (com.reiux.lumen.util.HardenedModePolicy.isEnabled) {
+                HardenedLockedRow(
+                    title = stringResource(R.string.about_export_logs_title),
+                    subtitle = stringResource(R.string.hardened_mode_logs_locked),
+                    position = GroupPosition.Middle
+                )
+            } else {
+                AboutActionRow(
+                    icon = Icons.Rounded.UploadFile,
+                    title = stringResource(R.string.about_export_logs_title),
+                    subtitle = stringResource(R.string.about_export_logs_desc),
+                    position = GroupPosition.Middle,
+                    onClick = {
+                        LumenLogger.exportLogs(context)
+                    }
+                )
+            }
 
             AboutActionRow(
                 icon = Icons.Rounded.BugReport,

@@ -84,9 +84,12 @@ class LumenApplication : Application() {
         super.onCreate()
         instance = this
         settingsRepository = SettingsRepository(this)
+        com.reiux.lumen.util.HardenedModePolicy.isEnabled = settingsRepository.settings.value.hardenedMode
         com.reiux.lumen.util.LumenLogger.init(this, settingsRepository.settings.value.saveLogsEnabled)
         com.reiux.lumen.util.TrustedClock.init(this)
-        appScope.launch { com.reiux.lumen.util.TrustedClock.refreshFromNetwork(this@LumenApplication) }
+        if (!settingsRepository.settings.value.hardenedMode) {
+            appScope.launch { com.reiux.lumen.util.TrustedClock.refreshFromNetwork(this@LumenApplication) }
+        }
         val authClient = com.reiux.lumen.data.network.GoogleAuthClient()
         accountRepository = AccountRepository(this, authClient = authClient)
         uploadRepository = UploadRepository(this, settingsRepository, accountRepository, authClient = authClient)

@@ -147,6 +147,8 @@ import com.reiux.lumen.ui.components.ExpressiveButton
 import com.reiux.lumen.ui.components.ExpressiveIconButton
 import com.reiux.lumen.ui.components.ExpressiveLoadingIndicator
 import com.reiux.lumen.ui.components.ExpressiveTextButton
+import com.reiux.lumen.ui.components.hardenedVaultBorder
+import com.reiux.lumen.ui.components.isHardenedThemeActive
 import com.reiux.lumen.ui.components.matrixTerminalBorder
 import com.reiux.lumen.ui.components.prismLuxuryBorder
 import com.reiux.lumen.ui.components.seasonalAccentBorder
@@ -356,10 +358,11 @@ fun BackupScreen(
 @Composable
 private fun rememberShakeFlickerAlpha(externalShakeFlickerNonce: Int): Float {
     val context = LocalContext.current
+    val hardened = com.reiux.lumen.util.HardenedModePolicy.isEnabled
     var triggerShakeFlicker by remember { mutableStateOf(false) }
-    rememberShakeDetector { triggerShakeFlicker = true }
-    LaunchedEffect(externalShakeFlickerNonce) {
-        if (externalShakeFlickerNonce > 0) triggerShakeFlicker = true
+    rememberShakeDetector { if (!hardened) triggerShakeFlicker = true }
+    LaunchedEffect(externalShakeFlickerNonce, hardened) {
+        if (externalShakeFlickerNonce > 0 && !hardened) triggerShakeFlicker = true
     }
     val flickerAlpha = remember { Animatable(1f) }
     val flickerSpec = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
@@ -400,8 +403,14 @@ private fun BackupDialogsHost(
     val context = LocalContext.current
 
     if (dialogState.showAccountSwitchBlockedDialog) {
+        val rawEmail = state.selectedAccount?.email
+        val safeEmail = rawEmail?.let {
+            if (com.reiux.lumen.util.HardenedModePolicy.isEnabled) {
+                com.reiux.lumen.util.HardenedAuthGate.maskEmailForDisplay(it)
+            } else it
+        }
         val accountName = state.selectedAccount?.displayName
-            ?: state.selectedAccount?.email
+            ?: safeEmail
             ?: stringResource(R.string.accounts_active_fallback)
         com.reiux.lumen.ui.components.ExpressiveAlertDialog(
             onDismissRequest = onDismissAccountSwitchBlocked,
@@ -420,18 +429,44 @@ private fun BackupDialogsHost(
     }
 
     if (dialogState.showSignInDialog) {
-        com.reiux.lumen.ui.components.GoogleSignInWebViewDialog(
-            onDismiss = {
-                onSetShowSignIn(false)
-                actions.onClearAddAccountError()
-            },
-            onTokenCaptured = {
-                onSetPendingReauth(true)
-                actions.onAddAccountToken(it)
-                onSetShowSignIn(false)
-            },
-            disclaimerText = stringResource(R.string.backup_sign_in_prompt, state.accountBlock?.accountEmail.orEmpty())
-        )
+        if (com.reiux.lumen.util.HardenedModePolicy.isEnabled) {
+            com.reiux.lumen.ui.components.AddAccountDialog(
+                onDismiss = {
+                    if (!state.isAddingAccount) {
+                        onSetShowSignIn(false)
+                        actions.onClearAddAccountError()
+                    }
+                },
+                onSubmitToken = {
+                    onSetPendingReauth(true)
+                    actions.onAddAccountToken(it)
+                    onSetShowSignIn(false)
+                },
+                onSubmitCredential = {
+                    onSetPendingReauth(true)
+                    actions.onAddAccountCredential(it)
+                    onSetShowSignIn(false)
+                },
+                onClearError = actions.onClearAddAccountError,
+                isLoading = state.isAddingAccount,
+                errorMessage = state.addAccountError,
+                hasAcknowledgedAccountRisk = true,
+                isManualOnly = true
+            )
+        } else {
+            com.reiux.lumen.ui.components.GoogleSignInWebViewDialog(
+                onDismiss = {
+                    onSetShowSignIn(false)
+                    actions.onClearAddAccountError()
+                },
+                onTokenCaptured = {
+                    onSetPendingReauth(true)
+                    actions.onAddAccountToken(it)
+                    onSetShowSignIn(false)
+                },
+                disclaimerText = stringResource(R.string.backup_sign_in_prompt, state.accountBlock?.accountEmail.orEmpty())
+            )
+        }
     }
 
     var wasAddingAccount by remember { mutableStateOf(state.isAddingAccount) }
@@ -484,9 +519,22 @@ private fun BackupDialogsHost(
             tone = com.reiux.lumen.ui.components.ExpressiveDialogTone.ERROR,
             confirmText = stringResource(R.string.btn_remove),
             onConfirm = {
-                actions.onRemoveAccount(state.accountBlock.accountEmail)
-                onDismissRestrictedRemove()
-                actions.onClearBlock()
+                val doRemove = {
+                    actions.onRemoveAccount(state.accountBlock.accountEmail)
+                    onDismissRestrictedRemove()
+                    actions.onClearBlock()
+                }
+                val activity = context as? android.app.Activity
+                if (com.reiux.lumen.util.HardenedModePolicy.isEnabled && activity != null) {
+                    com.reiux.lumen.util.HardenedAuthGate.authenticate(
+                        activity = activity,
+                        title = context.getString(R.string.hardened_auth_accounts_title),
+                        subtitle = context.getString(R.string.hardened_auth_accounts_subtitle),
+                        onAuthenticated = doRemove
+                    )
+                } else {
+                    doRemove()
+                }
             },
             dismissText = stringResource(R.string.btn_cancel)
         ) {
@@ -1238,6 +1286,7 @@ private fun AccountStatusCard(
             .prismLuxuryBorder(cardShape)
             .matrixTerminalBorder(cardShape)
             .seasonalAccentBorder(cardShape)
+            .hardenedVaultBorder(cardShape)
             .clip(cardShape)
             .clickable(
                 interactionSource = interactionSource,
@@ -1283,18 +1332,22 @@ private fun AccountStatusCard(
 
             Spacer(modifier = Modifier.width(16.dp))
 
+            val hardenedActive = isHardenedThemeActive()
+            val displayEmail = selectedAccount?.email?.let {
+                if (hardenedActive) com.reiux.lumen.util.HardenedAuthGate.maskEmailForDisplay(it) else it
+            }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = selectedAccount?.displayName ?: selectedAccount?.email ?: stringResource(R.string.account_no_selected),
+                    text = selectedAccount?.displayName ?: displayEmail ?: stringResource(R.string.account_no_selected),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                if (selectedAccount?.displayName != null) {
+                if (selectedAccount?.displayName != null && displayEmail != null) {
                     Text(
-                        text = selectedAccount.email,
+                        text = displayEmail,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -1404,7 +1457,8 @@ private fun HeroBackupCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .prismLuxuryBorder(RoundedCornerShape(28.dp), animated = isUploading)
-                .seasonalAccentBorder(RoundedCornerShape(28.dp), emphasized = isUploading),
+                .seasonalAccentBorder(RoundedCornerShape(28.dp), emphasized = isUploading)
+                .hardenedVaultBorder(RoundedCornerShape(28.dp), emphasized = isUploading),
             shape = RoundedCornerShape(28.dp),
             colors = CardDefaults.cardColors(
                 containerColor = MaterialTheme.colorScheme.primaryContainer
@@ -1471,7 +1525,7 @@ private fun HeroBackupCard(
             onStartBackup = onStartBackup,
             onPickPhotos = onPickPhotos,
             onPickFiles = onPickFiles,
-            customTitle = mockForcedPunTitle
+            customTitle = if (isHardenedThemeActive()) stringResource(R.string.completion_default_title) else mockForcedPunTitle
         )
         return
     }
@@ -1481,7 +1535,8 @@ private fun HeroBackupCard(
             .fillMaxWidth()
             .prismLuxuryBorder(RoundedCornerShape(28.dp), animated = isUploading)
             .matrixTerminalBorder(RoundedCornerShape(28.dp), emphasized = isUploading)
-            .seasonalAccentBorder(RoundedCornerShape(28.dp), emphasized = isUploading),
+            .seasonalAccentBorder(RoundedCornerShape(28.dp), emphasized = isUploading)
+            .hardenedVaultBorder(RoundedCornerShape(28.dp), emphasized = isUploading),
         shape = RoundedCornerShape(28.dp),
         colors = CardDefaults.cardColors(
             containerColor = when {

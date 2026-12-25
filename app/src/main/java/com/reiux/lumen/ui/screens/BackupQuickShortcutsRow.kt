@@ -47,6 +47,7 @@ import com.reiux.lumen.util.EasterEggsManager
 
 @Composable
 internal fun rememberIsYearRecapEligible(isMockMode: Boolean): Boolean {
+    if (com.reiux.lumen.util.HardenedModePolicy.isEnabled) return false
     val context = androidx.compose.ui.platform.LocalContext.current
     val verifiedEpochMs by com.reiux.lumen.util.TrustedClock.verifiedEpochMs.collectAsState()
     val inWindow = remember(verifiedEpochMs) { EasterEggsManager.isHolidayRecapWindow() }

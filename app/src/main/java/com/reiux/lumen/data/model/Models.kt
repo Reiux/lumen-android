@@ -7,7 +7,10 @@ data class GoogleAccount(
     val avatarPath: String? = null,
     val androidId: String = "",
     val masterToken: String = ""
-)
+) {
+    override fun toString(): String =
+        "GoogleAccount(email=$email, displayName=$displayName, hasCredential=${credentialString.isNotBlank()}, hasMasterToken=${masterToken.isNotBlank()})"
+}
 
 enum class AlbumTargetMode {
     NONE,
@@ -78,6 +81,7 @@ data class BackupSettings(
     val forcedSeason: String = "NONE",
     val autoCheckUpdates: Boolean = true,
     val deleteAfterBackup: Boolean = false,
+    val hardenedMode: Boolean = false,
     val enableBlurEffects: Boolean = true,
     val autoSyncAlbums: Boolean = true,
     val hasShownAccountSwipeNudge: Boolean = false,

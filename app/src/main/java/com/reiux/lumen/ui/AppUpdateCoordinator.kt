@@ -57,7 +57,7 @@ internal class AppUpdateCoordinator(
 
     fun checkForForegroundUpdateOnResume() {
         val currentSettings = settingsRepo.settings.value
-        if (!currentSettings.autoCheckUpdates || !currentSettings.hasCompletedOnboarding) return
+        if (currentSettings.hardenedMode || !currentSettings.autoCheckUpdates || !currentSettings.hasCompletedOnboarding) return
         if (updateDownloadJob?.isActive == true || _showUpdateSheet.value || updateCheckJob?.isActive == true) return
 
         val pending = settingsRepo.getPendingUpdateInfo()
@@ -89,6 +89,10 @@ internal class AppUpdateCoordinator(
 
     fun openUpdateFromNotification() {
         UpdateCheckWorker.cancelUpdateNotification(appContext)
+        if (settingsRepo.settings.value.hardenedMode) {
+            Toast.makeText(appContext, appContext.getString(R.string.hardened_mode_updates_blocked), Toast.LENGTH_SHORT).show()
+            return
+        }
         if (updateDownloadJob?.isActive == true) {
             _showUpdateSheet.value = true
             return
@@ -127,6 +131,12 @@ internal class AppUpdateCoordinator(
         onUpToDate: (() -> Unit)? = null,
         onError: (() -> Unit)? = null
     ) {
+        if (settingsRepo.settings.value.hardenedMode) {
+            if (!isAutoCheck) {
+                Toast.makeText(appContext, appContext.getString(R.string.hardened_mode_updates_blocked), Toast.LENGTH_SHORT).show()
+            }
+            return
+        }
         if (updateDownloadJob?.isActive == true) {
             if (!isAutoCheck) _showUpdateSheet.value = true
             return
@@ -236,6 +246,11 @@ internal class AppUpdateCoordinator(
     }
 
     fun startUpdateDownload() {
+        if (settingsRepo.settings.value.hardenedMode) {
+            _showUpdateSheet.value = false
+            Toast.makeText(appContext, appContext.getString(R.string.hardened_mode_updates_blocked), Toast.LENGTH_SHORT).show()
+            return
+        }
         val info = _updateInfo.value ?: return
         if (info.downloadUrl.isBlank()) {
             val msg = appContext.getString(R.string.update_no_compatible_apk)

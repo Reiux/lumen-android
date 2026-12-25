@@ -36,6 +36,7 @@ data class ParsedConfigSettings(
     val colorPreset: String? = null,
     val notificationsEnabled: Boolean? = null,
     val deleteAfterBackup: Boolean? = null,
+    val hardenedMode: Boolean? = null,
     val enableBlurEffects: Boolean? = null,
     val autoSyncAlbums: Boolean? = null,
     val autoCheckUpdates: Boolean? = null
@@ -131,11 +132,13 @@ object ConfigPortabilityManager {
         replaceExistingFolders: Boolean = false,
         allowDeleteAfterBackup: Boolean = false
     ): ConfigImportSummary {
+        val effectiveHardened = preview.settings.hardenedMode ?: settingsRepository.settings.value.hardenedMode
+        val effectiveAllowDelete = allowDeleteAfterBackup && !effectiveHardened
         applyNetworkAndPolicySettings(preview.settings, settingsRepository)
-        applyStorageAndUiSettings(preview.settings, settingsRepository, allowDeleteAfterBackup)
+        applyStorageAndUiSettings(preview.settings, settingsRepository, effectiveAllowDelete)
 
         val safeFolders = preview.folders.map { folder ->
-            if (allowDeleteAfterBackup) folder else folder.copy(deleteAfterBackup = false)
+            if (effectiveAllowDelete) folder else folder.copy(deleteAfterBackup = false)
         }
         if (safeFolders.isNotEmpty()) {
             val targetFolders = if (replaceExistingFolders) {
@@ -190,6 +193,7 @@ object ConfigPortabilityManager {
         put("colorPreset", s.colorPreset)
         put("notificationsEnabled", s.notificationsEnabled)
         put("deleteAfterBackup", s.deleteAfterBackup)
+        put("hardenedMode", s.hardenedMode)
         put("enableBlurEffects", s.enableBlurEffects)
         put("autoSyncAlbums", s.autoSyncAlbums)
         put("autoCheckUpdates", s.autoCheckUpdates)
@@ -255,6 +259,7 @@ object ConfigPortabilityManager {
             colorPreset = requestedPreset,
             notificationsEnabled = obj.optBooleanOrNull("notificationsEnabled"),
             deleteAfterBackup = obj.optBooleanOrNull("deleteAfterBackup"),
+            hardenedMode = obj.optBooleanOrNull("hardenedMode"),
             enableBlurEffects = obj.optBooleanOrNull("enableBlurEffects"),
             autoSyncAlbums = obj.optBooleanOrNull("autoSyncAlbums"),
             autoCheckUpdates = obj.optBooleanOrNull("autoCheckUpdates")
@@ -430,6 +435,7 @@ private fun applyStorageAndUiSettings(
     s.uploadThreads?.let { repo.updateUploadThreads(it) }
     s.colorPreset?.let { repo.updateColorPreset(it) }
     s.notificationsEnabled?.let { repo.updateNotifications(it) }
+    s.hardenedMode?.let { repo.updateHardenedMode(it) }
     if (allowDeleteAfterBackup) s.deleteAfterBackup?.let { repo.updateDeleteAfterBackup(it) }
     s.enableBlurEffects?.let { repo.updateEnableBlurEffects(it) }
     s.autoSyncAlbums?.let { repo.updateAutoSyncAlbums(it) }

@@ -12,6 +12,8 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.reiux.lumen.ui.theme.HardenedDark
+import com.reiux.lumen.ui.theme.HardenedLight
 import com.reiux.lumen.ui.theme.MatrixDark
 import com.reiux.lumen.ui.theme.MatrixLight
 import com.reiux.lumen.ui.theme.NewYrDark
@@ -130,6 +132,12 @@ private val APPLIED_THEME_BLADES: Map<Color, LogoBladePalette> = mapOf(
     ),
     NewYrLight.primary to LogoBladePalette(
         Color(0xFF8A671F), Color(0xFF47607E), Color(0xFF9E4768), Color(0xFF738299), Color(0xFF161D2B)
+    ),
+    HardenedDark.primary to LogoBladePalette(
+        Color(0xFF8AB4D6), Color(0xFF6ED2A0), Color(0xFFA6B4C4), Color(0xFF4A5B6E), Color(0xFFEAF1F8)
+    ),
+    HardenedLight.primary to LogoBladePalette(
+        Color(0xFF2C5270), Color(0xFF1E6B4B), Color(0xFF566575), Color(0xFF8896A6), Color(0xFF0E161E)
     )
 )
 

@@ -153,7 +153,11 @@ class LumenBackupWidget : GlanceAppWidget() {
                     isPaused = app.uploadRepository.isPaused.value,
                     conditionNotice = app.uploadRepository.conditionNotice.value,
                     pendingCount = pendingCount,
-                    activeFileName = app.uploadRepository.currentUploadingItem.value?.fileName
+                    activeFileName = if (app.settingsRepository.settings.value.hardenedMode) {
+                        null
+                    } else {
+                        app.uploadRepository.currentUploadingItem.value?.fileName
+                    }
                 )
             )
         }
@@ -179,17 +183,25 @@ class LumenBackupWidget : GlanceAppWidget() {
             } catch (_: Exception) {
                 null
             }
+            val hardened = currentSettings.hardenedMode
+            val enabledFoldersCount = visibleFolders.count { it.enabled }
+            val widgetFolders = if (hardened) {
+                if (visibleFolders.isEmpty()) emptyList()
+                else listOf(WidgetFolderItem(context.getString(R.string.hardened_widget_folders_redacted, enabledFoldersCount), enabledFoldersCount > 0))
+            } else {
+                visibleFolders
+                    .sortedByDescending { it.enabled }
+                    .take(6)
+                    .map { WidgetFolderItem(it.displayName, it.enabled) }
+            }
             return WidgetStateExtra(
                 completedCount = queue.count { it.status == UploadStatus.COMPLETED },
                 failedCount = queue.count { it.status == UploadStatus.FAILED },
-                enabledFoldersCount = visibleFolders.count { it.enabled },
-                folders = visibleFolders
-                    .sortedByDescending { it.enabled }
-                    .take(6)
-                    .map { WidgetFolderItem(it.displayName, it.enabled) },
+                enabledFoldersCount = enabledFoldersCount,
+                folders = widgetFolders,
                 autoBackupEnabled = currentSettings.autoBackupEnabled,
-                activeEventTitle = activeEvent,
-                accountLabel = account?.email?.substringBefore('@'),
+                activeEventTitle = if (hardened) null else activeEvent,
+                accountLabel = if (hardened) context.getString(R.string.hardened_header_badge) else account?.email?.substringBefore('@'),
                 transientFeedback = app.widgetTransientMessage.value,
                 totalBackedUpCount = stats?.totalItems ?: 0,
                 totalBackedUpBytes = stats?.totalBytes ?: 0L

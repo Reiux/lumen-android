@@ -236,55 +236,62 @@ fun EditFolderDialog(
                     onMaxFileSizeMbChange = { maxFileSizeMb = it }
                 )
 
-                val toggleDeleteAfterBackup: (Boolean) -> Unit = { next ->
-                    try { editHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Exception) {}
-                    deleteAfterBackup = next
-                }
-                val deleteContainerColor by animateColorAsState(
-                    targetValue = if (deleteAfterBackup) {
-                        MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f)
-                    } else {
-                        MaterialTheme.colorScheme.surfaceContainerHighest
-                    },
-                    animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
-                    label = "editDeleteAfterBackupContainer"
-                )
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(18.dp),
-                    color = deleteContainerColor
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { toggleDeleteAfterBackup(!deleteAfterBackup) }
-                            .padding(14.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                if (com.reiux.lumen.util.HardenedModePolicy.isEnabled) {
+                    com.reiux.lumen.ui.screens.HardenedLockedRow(
+                        title = stringResource(R.string.folder_delete_after_backup_title),
+                        subtitle = stringResource(R.string.hardened_mode_cleanup_locked)
+                    )
+                } else {
+                    val toggleDeleteAfterBackup: (Boolean) -> Unit = { next ->
+                        try { editHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Exception) {}
+                        deleteAfterBackup = next
+                    }
+                    val deleteContainerColor by animateColorAsState(
+                        targetValue = if (deleteAfterBackup) {
+                            MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerHighest
+                        },
+                        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+                        label = "editDeleteAfterBackupContainer"
+                    )
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(18.dp),
+                        color = deleteContainerColor
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.DeleteOutline,
-                            contentDescription = null,
-                            tint = if (deleteAfterBackup) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(22.dp)
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = stringResource(R.string.folder_delete_after_backup_title),
-                                fontWeight = FontWeight.SemiBold,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = if (deleteAfterBackup) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurface
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { toggleDeleteAfterBackup(!deleteAfterBackup) }
+                                .padding(14.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteOutline,
+                                contentDescription = null,
+                                tint = if (deleteAfterBackup) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(22.dp)
                             )
-                            Text(
-                                text = stringResource(R.string.folder_delete_after_backup_desc),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (deleteAfterBackup) MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(R.string.folder_delete_after_backup_title),
+                                    fontWeight = FontWeight.SemiBold,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = if (deleteAfterBackup) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = stringResource(R.string.folder_delete_after_backup_desc),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (deleteAfterBackup) MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            ExpressiveSwitch(
+                                checked = deleteAfterBackup,
+                                onCheckedChange = toggleDeleteAfterBackup
                             )
                         }
-                        ExpressiveSwitch(
-                            checked = deleteAfterBackup,
-                            onCheckedChange = toggleDeleteAfterBackup
-                        )
                     }
                 }
             }

@@ -87,8 +87,31 @@ class AccountRepository(
 
     suspend fun addAccountFromOAuthToken(oauthToken: String): Result<GoogleAccount> {
         return runCatching {
-            val account = authClient.exchangeOAuthToken(oauthToken)
+            check(!(com.reiux.lumen.util.HardenedModePolicy.isEnabled && !_isSecureStorageAvailable.value)) {
+                "Hardened Mode requires encrypted credential storage, which is unavailable on this device."
+            }
+            val validatedToken = validateOAuthToken(oauthToken)
+            val account = authClient.exchangeOAuthToken(validatedToken)
             authClient.invalidateCache(account.email)
+            saveAccount(account)
+            account
+        }
+    }
+
+    suspend fun verifyAndImportCredentialString(credential: String): Result<GoogleAccount> {
+        return runCatching {
+            check(!(com.reiux.lumen.util.HardenedModePolicy.isEnabled && !_isSecureStorageAvailable.value)) {
+                "Hardened Mode requires encrypted credential storage, which is unavailable on this device."
+            }
+            val account = parseAndValidateCredential(credential, strictMasterToken = true)
+            authClient.invalidateCache(account.email)
+            try {
+                authClient.getBearerToken(account)
+            } catch (e: com.reiux.lumen.util.AuthFailureException) {
+                throw IllegalArgumentException(
+                    "Google rejected this credential (${e.rawDetail ?: e.kind.name}). Check that it is valid and not expired."
+                )
+            }
             saveAccount(account)
             account
         }
@@ -96,42 +119,82 @@ class AccountRepository(
 
     fun importCredentialString(credential: String): Result<GoogleAccount> {
         return runCatching {
-            val map = parseQueryString(credential.trim())
-            val stripControl = Regex("[\\r\\n\\u0000]")
-            val email = map["Email"]?.replace(stripControl, "")?.trim()?.takeIf { it.isNotEmpty() }
-                ?: throw IllegalArgumentException("Missing Email in credential")
-            val token = map["Token"]?.replace(stripControl, "")?.trim()?.takeIf { it.isNotEmpty() }
-                ?: throw IllegalArgumentException("Missing Token in credential")
-            val androidId = map["androidId"]?.replace(stripControl, "")?.trim() ?: ""
-
-            val sanitizedEntries = LinkedHashMap<String, String>()
-            for ((rawKey, rawValue) in map) {
-                val canonicalKey = ALLOWED_CREDENTIAL_KEYS_BY_LOWER[rawKey.lowercase()] ?: continue
-                val cleanValue = rawValue.replace(stripControl, "").trim()
-                if (cleanValue.isNotEmpty()) {
-                    sanitizedEntries[canonicalKey] = cleanValue
-                }
+            check(!(com.reiux.lumen.util.HardenedModePolicy.isEnabled && !_isSecureStorageAvailable.value)) {
+                "Hardened Mode requires encrypted credential storage, which is unavailable on this device."
             }
-            sanitizedEntries["Email"] = email
-            sanitizedEntries["Token"] = token
-            if (androidId.isNotEmpty()) {
-                sanitizedEntries["androidId"] = androidId
-            }
-
-            val sanitizedCredential = sanitizedEntries.entries.joinToString("&") { (k, v) ->
-                java.net.URLEncoder.encode(k, "UTF-8") + "=" + java.net.URLEncoder.encode(v, "UTF-8")
-            }
-
-            val account = GoogleAccount(
-                email = email,
-                credentialString = sanitizedCredential,
-                androidId = androidId,
-                masterToken = token
-            )
-            authClient.invalidateCache(email)
+            val account = parseAndValidateCredential(credential, strictMasterToken = false)
+            authClient.invalidateCache(account.email)
             saveAccount(account)
             account
         }
+    }
+
+    private fun parseAndValidateCredential(credential: String, strictMasterToken: Boolean): GoogleAccount {
+        val trimmed = credential.trim()
+        require(trimmed.isNotEmpty()) { "Credential string cannot be empty." }
+        val map = parseQueryString(trimmed)
+        val mapByLower = map.entries.associate { (k, v) -> k.lowercase() to v }
+        val stripControl = Regex("[\\r\\n\\u0000]")
+        val email = mapByLower["email"]?.replace(stripControl, "")?.trim()?.takeIf { it.isNotEmpty() }
+            ?: throw IllegalArgumentException("Missing Email in credential.")
+        require(EMAIL_FORMAT_REGEX.matches(email)) {
+            "Invalid Email in credential. Expected a valid email address."
+        }
+        val token = mapByLower["token"]?.replace(stripControl, "")?.trim()?.takeIf { it.isNotEmpty() }
+            ?: throw IllegalArgumentException("Missing Token in credential.")
+        require(TOKEN_CHARS_REGEX.matches(token)) {
+            "Invalid Token in credential. Remove spaces or extra text."
+        }
+        if (strictMasterToken) {
+            require(token.startsWith("aas_et/") && token.length >= MIN_TOKEN_LENGTH) {
+                "Invalid master Token. Expected a Google master token starting with aas_et/."
+            }
+        }
+        val androidId = mapByLower["androidid"]?.replace(stripControl, "")?.trim() ?: ""
+        if (androidId.isNotEmpty()) {
+            require(TOKEN_CHARS_REGEX.matches(androidId)) {
+                "Invalid androidId in credential."
+            }
+        }
+
+        val sanitizedEntries = LinkedHashMap<String, String>()
+        for ((rawKey, rawValue) in map) {
+            val canonicalKey = ALLOWED_CREDENTIAL_KEYS_BY_LOWER[rawKey.lowercase()] ?: continue
+            val cleanValue = rawValue.replace(stripControl, "").trim()
+            if (cleanValue.isNotEmpty()) {
+                sanitizedEntries[canonicalKey] = cleanValue
+            }
+        }
+        sanitizedEntries["Email"] = email
+        sanitizedEntries["Token"] = token
+        if (androidId.isNotEmpty()) sanitizedEntries["androidId"] = androidId
+        if (strictMasterToken && !sanitizedEntries.containsKey("service")) {
+            applyDefaultPhotosAuthParams(sanitizedEntries)
+        }
+
+        val sanitizedCredential = sanitizedEntries.entries.joinToString("&") { (k, v) ->
+            java.net.URLEncoder.encode(k, "UTF-8") + "=" + java.net.URLEncoder.encode(v, "UTF-8")
+        }
+
+        return GoogleAccount(
+            email = email,
+            credentialString = sanitizedCredential,
+            androidId = androidId,
+            masterToken = token
+        )
+    }
+
+    private fun applyDefaultPhotosAuthParams(entries: MutableMap<String, String>) {
+        entries["service"] = GoogleAuthClient.PHOTOS_SERVICE
+        entries.putIfAbsent("source", "android")
+        entries.putIfAbsent("oauth2_foreground", "1")
+        entries.putIfAbsent("sdk_version", "33")
+        entries.putIfAbsent("google_play_services_version", "240913000")
+        entries.putIfAbsent("client_sig", GoogleAuthClient.GOOGLE_PHOTOS_SIG)
+        entries.putIfAbsent("callerSig", GoogleAuthClient.GOOGLE_PHOTOS_SIG)
+        entries.putIfAbsent("device_country", "us")
+        entries.putIfAbsent("operatorCountry", "us")
+        entries.putIfAbsent("lang", "en_US")
     }
 
     private fun saveAccount(account: GoogleAccount) = synchronized(stateLock) {
@@ -215,8 +278,8 @@ class AccountRepository(
         for (pair in pairs) {
             val idx = pair.indexOf("=")
             if (idx > 0) {
-                val key = URLDecoder.decode(pair.substring(0, idx), "UTF-8")
-                val value = URLDecoder.decode(pair.substring(idx + 1), "UTF-8")
+                val key = percentDecodePreservingPlus(pair.substring(0, idx))
+                val value = percentDecodePreservingPlus(pair.substring(idx + 1))
                 map[key] = value
             }
         }
@@ -226,6 +289,40 @@ class AccountRepository(
     companion object {
         private const val KEY_ACCOUNTS = "accounts"
         private const val KEY_SELECTED_ACCOUNT = "selected_account"
+        private const val MIN_TOKEN_LENGTH = 20
+        private val EMAIL_FORMAT_REGEX = Regex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$")
+        private val TOKEN_CHARS_REGEX = Regex("^[A-Za-z0-9._~:/+=-]+$")
+
+        private fun percentDecodePreservingPlus(raw: String): String =
+            URLDecoder.decode(raw.replace("+", "%2B"), "UTF-8")
+
+        fun validateOAuthToken(raw: String): String {
+            val cleaned = raw.trim().removePrefix("oauth_token=").trim()
+            require(cleaned.isNotEmpty()) { "OAuth token cannot be empty." }
+            require(cleaned.startsWith("oauth2_4/") && cleaned.length >= MIN_TOKEN_LENGTH && TOKEN_CHARS_REGEX.matches(cleaned)) {
+                "Invalid OAuth token. Paste the full oauth_token value starting with oauth2_4/."
+            }
+            return cleaned
+        }
+
+        fun isValidOAuthTokenFormat(raw: String): Boolean =
+            runCatching { validateOAuthToken(raw) }.isSuccess
+
+        fun isValidCredentialFormat(raw: String): Boolean {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty() || !trimmed.contains('=')) return false
+            val pairsByLower = trimmed.split('&').mapNotNull { part ->
+                val idx = part.indexOf('=')
+                if (idx <= 0) null else part.substring(0, idx).lowercase() to part.substring(idx + 1)
+            }.toMap()
+            val email = pairsByLower["email"]?.let { runCatching { percentDecodePreservingPlus(it) }.getOrNull() }?.trim() ?: return false
+            val token = pairsByLower["token"]?.let { runCatching { percentDecodePreservingPlus(it) }.getOrNull() }?.trim() ?: return false
+            return EMAIL_FORMAT_REGEX.matches(email) &&
+                token.startsWith("aas_et/") &&
+                token.length >= MIN_TOKEN_LENGTH &&
+                TOKEN_CHARS_REGEX.matches(token)
+        }
+
         private const val LEGACY_PREFS_NAME = "lumen_accounts"
 
         private val ALLOWED_CREDENTIAL_KEYS = listOf(

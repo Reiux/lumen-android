@@ -125,7 +125,7 @@ private fun computeOverdriveTremorX(chargeProgress: Float, reducedMotion: Boolea
 @Composable
 private fun ApertureEmblemBackdrop(rotationZ: Float) {
     val backdropShape = MaterialShapes.SoftBurst.toShape()
-    val backdropColor = if (isPrismThemeActive() || isMatrixThemeActive()) {
+    val backdropColor = if (isPrismThemeActive() || isMatrixThemeActive() || isHardenedThemeActive()) {
         MaterialTheme.colorScheme.surfaceContainerHigh
     } else {
         MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
@@ -136,7 +136,8 @@ private fun ApertureEmblemBackdrop(rotationZ: Float) {
             .graphicsLayer { this.rotationZ = rotationZ }
             .prismLuxuryBorder(backdropShape, animated = false)
             .matrixTerminalBorder(backdropShape, emphasized = true)
-            .seasonalAccentBorder(backdropShape, emphasized = true),
+            .seasonalAccentBorder(backdropShape, emphasized = true)
+            .hardenedVaultBorder(backdropShape, emphasized = true),
         shape = backdropShape,
         color = backdropColor
     ) {}

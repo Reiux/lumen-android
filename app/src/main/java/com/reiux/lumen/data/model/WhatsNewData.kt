@@ -34,18 +34,34 @@ object WhatsNewCatalog {
             headerLabel = "v1.4.0",
             items = listOf(
                 WhatsNewItem(
+                    id = "v140_hardened_mode",
+                    title = "Hardened Mode",
+                    summary = "One switch for a matte Hardened theme, biometric locks, read-only local storage, and Google-only traffic.",
+                    detail = "Turn it on during setup or under Settings → Privacy & Security to block screenshots, lock Accounts and exports behind biometrics or your PIN, hide filenames and emails from notifications and widgets, swap in-app browser sign-in for masked token entry, block config imports, and clear disk logs.",
+                    icon = Icons.Rounded.VerifiedUser,
+                    accent = WhatsNewAccent.PRIMARY
+                ),
+                WhatsNewItem(
+                    id = "v140_widget_qs_tile",
+                    title = "Home Screen Widget & Working Tile",
+                    summary = "Check live backup progress or start and pause sync right from your home screen or Quick Settings.",
+                    detail = "Added a resizable widget that fits compact, medium, and tall home screens with live stats, folder toggles, and sync buttons. The Sync Lumen tile also gets a full-size icon, live status labels, background sync without opening the app, and a lock-screen unlock prompt.",
+                    icon = Icons.Rounded.Widgets,
+                    accent = WhatsNewAccent.PRIMARY
+                ),
+                WhatsNewItem(
                     id = "v140_persistent_queue",
                     title = "Uploads Survive Reboots",
-                    summary = "Pending uploads stay saved across restarts instead of vanishing when Android kills the app.",
-                    detail = "Queued files are now written to a local database instead of living only in memory. If your phone restarts or the system kills Lumen overnight, interrupted uploads pick back up on startup without making you rescan everything.",
+                    summary = "Queued uploads stay saved locally instead of vanishing when Android kills background apps.",
+                    detail = "Pending files are saved on disk so interrupted uploads pick right back up on startup without rescanning your folders. Your hash cache also upgrades in place without losing earlier matches.",
                     icon = Icons.Rounded.CloudSync,
                     accent = WhatsNewAccent.PRIMARY
                 ),
                 WhatsNewItem(
                     id = "v140_backup_rules",
                     title = "Quiet Hours, Battery Limit & Filters",
-                    summary = "More control over when auto-backup runs and which files each folder uploads.",
-                    detail = "Added a battery limit slider (0–50%), a toggle to skip metered Wi-Fi and hotspots, and custom quiet hours with a time picker in Settings. Quiet hours only pause background auto-backup, so manual Sync Folders still runs right away. Each folder can also filter by photos only, videos only, or a max file size.",
+                    summary = "Control when auto-backup runs and which files each folder uploads.",
+                    detail = "Set a 0–50% battery limit, skip metered Wi-Fi and hotspots, and schedule quiet hours for background sync while manual Sync Folders still starts right away. Folders can also filter photos only, videos only, or a max file size.",
                     icon = Icons.Rounded.Tune,
                     accent = WhatsNewAccent.SECONDARY
                 ),
@@ -53,31 +69,23 @@ object WhatsNewCatalog {
                     id = "v140_free_up_space",
                     title = "Free Up Space & Config Backup",
                     summary = "Move verified backups to Android's 30-day Trash and export your folder rules to JSON.",
-                    detail = "Free up space now scans files already verified in Google Photos and sends them to Android's 30-day Trash in batches, kept separate from Auto-delete after every backup. You can also export your settings, folder filters, and album links to JSON and import them on another phone with a merge-or-replace prompt. Credentials are never exported.",
+                    detail = "Free up space moves verified Google Photos backups to Android's 30-day Trash in batches, separate from Auto-delete. You can also export or import your settings, filters, and album links with merge or replace options, and accounts or tokens are never exported.",
                     icon = Icons.Rounded.CleaningServices,
                     accent = WhatsNewAccent.TERTIARY
                 ),
                 WhatsNewItem(
-                    id = "v140_widget_qs_tile",
-                    title = "Home Screen Widget & Working Tile",
-                    summary = "Check live backup progress or start and pause sync right from your home screen or Quick Settings.",
-                    detail = "Added an adaptive home screen widget that scales across compact, medium, and tall grid sizes with live backup stats, a scrollable Folders list, a one-tap Auto-backup toggle, a Pick media shortcut, and Sync, Pause, Resume, or Retry controls. Fixed the Sync Lumen Quick Settings tile with a full-size 24dp icon, live status labels on single-line Control Centers, headless sync, and a lock-screen unlock prompt.",
-                    icon = Icons.Rounded.Widgets,
-                    accent = WhatsNewAccent.PRIMARY
-                ),
-                WhatsNewItem(
                     id = "v140_holiday_recap",
                     title = "Event Albums & Year in Lumen",
-                    summary = "Route trip photos into a temporary album and check out your annual backup recap.",
-                    detail = "Event Album mode sends new uploads to one album temporarily and expires automatically when you're done, without touching your normal folder rules. You'll also see a Year in Lumen recap banner on Backup and subtle New Year sparkles during the holidays, both hiding automatically after Jan 3.",
+                    summary = "Send trip photos to a temporary album and check your yearly backup recap.",
+                    detail = "Event Album sends new uploads to one album until a set date without touching your folder rules. Backup also shows a dismissible 2026 Year in Lumen recap banner through Jan 3.",
                     icon = Icons.Rounded.AutoAwesome,
                     accent = WhatsNewAccent.SECONDARY
                 ),
                 WhatsNewItem(
                     id = "v140_reliability_security",
-                    title = "Reliability, Polish & Security Pass",
-                    summary = "Background DB writes, safer updates and imports, cleaner Backup header, and synced Indonesian strings.",
-                    detail = "Moved queue database writes and staging cleanup off the main thread, recovered picked and burst uploads from their original path if a staged cache copy disappears, auto-healed orphaned folder accounts on startup, fixed cold-start cancel and double-tap scan races, and stopped one missing album from aborting Album Sync. Hardened config imports, fail-closed APK SHA-256 and signature checks, and Google Sign-In WebView rules, refreshed the Backup header tag and stretchy wordmark, and synced English and Indonesian at 754 keys.",
+                    title = "Redesigned Setup, Fixes & Security",
+                    summary = "Shorter 4-step onboarding, burst-upload retry recovery, safer updates, and synced Indonesian copy.",
+                    detail = "Rebuilt onboarding into a shorter 4-step flow with Standard and Hardened setup choices. Also fixed burst-photo retries falling back to the original file, reconnected orphaned folders on startup, added verified update checksum checks, and synced all 826 EN/ID strings.",
                     icon = Icons.Rounded.Security,
                     accent = WhatsNewAccent.TERTIARY
                 )

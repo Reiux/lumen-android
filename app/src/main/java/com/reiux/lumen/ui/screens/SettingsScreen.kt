@@ -341,26 +341,33 @@ fun SettingsScreen(
 
                         Spacer(modifier = Modifier.height(14.dp))
 
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            presetsToDisplay.chunked(columns).forEach { rowPresets ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    rowPresets.forEach { preset ->
-                                        val isSelected = settings.colorPreset.equals(preset.name, ignoreCase = true)
-                                        PalettePresetCard(
-                                            preset = preset,
-                                            isSelected = isSelected,
-                                            onClick = { onUpdateColorPreset(preset.name) },
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                    }
-                                    repeat(columns - rowPresets.size) {
-                                        Spacer(modifier = Modifier.weight(1f))
+                        if (settings.hardenedMode) {
+                            HardenedLockedRow(
+                                title = stringResource(R.string.hardened_palette_locked_title),
+                                subtitle = stringResource(R.string.hardened_palette_locked_desc)
+                            )
+                        } else {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                presetsToDisplay.chunked(columns).forEach { rowPresets ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        rowPresets.forEach { preset ->
+                                            val isSelected = settings.colorPreset.equals(preset.name, ignoreCase = true)
+                                            PalettePresetCard(
+                                                preset = preset,
+                                                isSelected = isSelected,
+                                                onClick = { onUpdateColorPreset(preset.name) },
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
+                                        repeat(columns - rowPresets.size) {
+                                            Spacer(modifier = Modifier.weight(1f))
+                                        }
                                     }
                                 }
                             }
@@ -439,6 +446,7 @@ fun SettingsScreen(
 
                                     UpdatesGroup(
                                         autoCheckUpdates = settings.autoCheckUpdates,
+                                        hardenedMode = settings.hardenedMode,
                                         onCheckedChange = onUpdateAutoCheckUpdates
                                     )
 
@@ -551,6 +559,19 @@ fun SettingsScreen(
 
                         item {
                             Text(
+                                text = stringResource(R.string.settings_privacy_security_title),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+
+                        item {
+                            HardenedModeGroup(hardenedMode = settings.hardenedMode)
+                        }
+
+                        item {
+                            Text(
                                 text = stringResource(R.string.settings_storage_cleanup_title),
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
@@ -561,6 +582,7 @@ fun SettingsScreen(
                         item {
                             StorageCleanupGroup(
                                 deleteAfterBackup = settings.deleteAfterBackup,
+                                hardenedMode = settings.hardenedMode,
                                 onCheckedChange = { next ->
                                     if (next) {
                                         showConfirmDeleteAfterBackupDialog = true
@@ -581,7 +603,7 @@ fun SettingsScreen(
                         }
 
                         item {
-                            ConfigPortabilityGroup()
+                            ConfigPortabilityGroup(hardenedMode = settings.hardenedMode)
                         }
 
                         if (settings.developerModeUnlocked) {
@@ -622,6 +644,7 @@ fun SettingsScreen(
                             item {
                                 UpdatesGroup(
                                     autoCheckUpdates = settings.autoCheckUpdates,
+                                    hardenedMode = settings.hardenedMode,
                                     onCheckedChange = onUpdateAutoCheckUpdates
                                 )
                             }
@@ -706,18 +729,25 @@ fun SettingsScreen(
 
                             Spacer(modifier = Modifier.height(14.dp))
 
-                            FlowRow(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                presetsToDisplay.forEach { preset ->
-                                    val isSelected = settings.colorPreset.equals(preset.name, ignoreCase = true)
-                                    PalettePresetCard(
-                                        preset = preset,
-                                        isSelected = isSelected,
-                                        onClick = { onUpdateColorPreset(preset.name) }
-                                    )
+                            if (settings.hardenedMode) {
+                                HardenedLockedRow(
+                                    title = stringResource(R.string.hardened_palette_locked_title),
+                                    subtitle = stringResource(R.string.hardened_palette_locked_desc)
+                                )
+                            } else {
+                                FlowRow(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    presetsToDisplay.forEach { preset ->
+                                        val isSelected = settings.colorPreset.equals(preset.name, ignoreCase = true)
+                                        PalettePresetCard(
+                                            preset = preset,
+                                            isSelected = isSelected,
+                                            onClick = { onUpdateColorPreset(preset.name) }
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -802,6 +832,15 @@ fun SettingsScreen(
                     )
 
                     Text(
+                        text = stringResource(R.string.settings_privacy_security_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+
+                    HardenedModeGroup(hardenedMode = settings.hardenedMode)
+
+                    Text(
                         text = stringResource(R.string.settings_storage_cleanup_title),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
@@ -810,6 +849,7 @@ fun SettingsScreen(
 
                     StorageCleanupGroup(
                         deleteAfterBackup = settings.deleteAfterBackup,
+                        hardenedMode = settings.hardenedMode,
                         onCheckedChange = { next ->
                             if (next) {
                                 showConfirmDeleteAfterBackupDialog = true
@@ -826,7 +866,7 @@ fun SettingsScreen(
                         color = MaterialTheme.colorScheme.primary
                     )
 
-                    ConfigPortabilityGroup()
+                    ConfigPortabilityGroup(hardenedMode = settings.hardenedMode)
 
                     Text(
                         text = stringResource(R.string.settings_updates_title),
@@ -837,6 +877,7 @@ fun SettingsScreen(
 
                     UpdatesGroup(
                         autoCheckUpdates = settings.autoCheckUpdates,
+                        hardenedMode = settings.hardenedMode,
                         onCheckedChange = onUpdateAutoCheckUpdates
                     )
 
@@ -915,18 +956,25 @@ fun SettingsScreen(
 
                             Spacer(modifier = Modifier.height(14.dp))
 
-                            FlowRow(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                presetsToDisplay.forEach { preset ->
-                                    val isSelected = settings.colorPreset.equals(preset.name, ignoreCase = true)
-                                    PalettePresetCard(
-                                        preset = preset,
-                                        isSelected = isSelected,
-                                        onClick = { onUpdateColorPreset(preset.name) }
-                                    )
+                            if (settings.hardenedMode) {
+                                HardenedLockedRow(
+                                    title = stringResource(R.string.hardened_palette_locked_title),
+                                    subtitle = stringResource(R.string.hardened_palette_locked_desc)
+                                )
+                            } else {
+                                FlowRow(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    presetsToDisplay.forEach { preset ->
+                                        val isSelected = settings.colorPreset.equals(preset.name, ignoreCase = true)
+                                        PalettePresetCard(
+                                            preset = preset,
+                                            isSelected = isSelected,
+                                            onClick = { onUpdateColorPreset(preset.name) }
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -977,6 +1025,19 @@ fun SettingsScreen(
 
                 item {
                     Text(
+                        text = stringResource(R.string.settings_privacy_security_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+
+                item {
+                    HardenedModeGroup(hardenedMode = settings.hardenedMode)
+                }
+
+                item {
+                    Text(
                         text = stringResource(R.string.settings_storage_cleanup_title),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
@@ -987,6 +1048,7 @@ fun SettingsScreen(
                 item {
                     StorageCleanupGroup(
                         deleteAfterBackup = settings.deleteAfterBackup,
+                        hardenedMode = settings.hardenedMode,
                         onCheckedChange = { next ->
                             if (next) {
                                 showConfirmDeleteAfterBackupDialog = true
@@ -1007,7 +1069,7 @@ fun SettingsScreen(
                 }
 
                 item {
-                    ConfigPortabilityGroup()
+                    ConfigPortabilityGroup(hardenedMode = settings.hardenedMode)
                 }
 
                 if (settings.developerModeUnlocked) {
@@ -1046,6 +1108,7 @@ fun SettingsScreen(
                 item {
                     UpdatesGroup(
                         autoCheckUpdates = settings.autoCheckUpdates,
+                        hardenedMode = settings.hardenedMode,
                         onCheckedChange = onUpdateAutoCheckUpdates
                     )
                 }
@@ -1373,6 +1436,7 @@ fun SettingActionRow(
 @Composable
 private fun StorageCleanupGroup(
     deleteAfterBackup: Boolean,
+    hardenedMode: Boolean,
     onCheckedChange: (Boolean) -> Unit
 ) {
     val policyCallbacks = LocalBackupPolicyCallbacks.current
@@ -1380,39 +1444,50 @@ private fun StorageCleanupGroup(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        SettingActionRow(
-            title = stringResource(R.string.free_up_space_title),
-            subtitle = stringResource(R.string.free_up_space_desc),
-            actionLabel = stringResource(R.string.free_up_space_action),
-            position = GroupPosition.Single,
-            onClick = policyCallbacks.onOpenFreeUpSpace
-        )
-
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            SettingSwitchRow(
+        if (hardenedMode) {
+            HardenedLockedRow(
+                title = stringResource(R.string.free_up_space_title),
+                subtitle = stringResource(R.string.hardened_mode_cleanup_locked)
+            )
+            HardenedLockedRow(
                 title = stringResource(R.string.pref_delete_after_backup_title),
-                subtitle = stringResource(R.string.pref_delete_after_backup_desc),
-                checked = deleteAfterBackup,
-                onCheckedChange = onCheckedChange,
+                subtitle = stringResource(R.string.hardened_mode_cleanup_locked)
+            )
+        } else {
+            SettingActionRow(
+                title = stringResource(R.string.free_up_space_title),
+                subtitle = stringResource(R.string.free_up_space_desc),
+                actionLabel = stringResource(R.string.free_up_space_action),
                 position = GroupPosition.Single,
-                containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.25f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f))
+                onClick = policyCallbacks.onOpenFreeUpSpace
             )
-            Text(
-                text = stringResource(R.string.settings_delete_after_backup_global_hint),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 4.dp)
-            )
+
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                SettingSwitchRow(
+                    title = stringResource(R.string.pref_delete_after_backup_title),
+                    subtitle = stringResource(R.string.pref_delete_after_backup_desc),
+                    checked = deleteAfterBackup,
+                    onCheckedChange = onCheckedChange,
+                    position = GroupPosition.Single,
+                    containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.25f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f))
+                )
+                Text(
+                    text = stringResource(R.string.settings_delete_after_backup_global_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun ConfigPortabilityGroup() {
+private fun ConfigPortabilityGroup(hardenedMode: Boolean = false) {
     val policyCallbacks = LocalBackupPolicyCallbacks.current
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -1425,32 +1500,48 @@ private fun ConfigPortabilityGroup() {
             position = GroupPosition.Top,
             onClick = policyCallbacks.onExportConfig
         )
-        SettingActionRow(
-            title = stringResource(R.string.config_import_title),
-            subtitle = stringResource(R.string.config_import_desc),
-            actionLabel = stringResource(R.string.config_import_action),
-            position = GroupPosition.Bottom,
-            onClick = policyCallbacks.onImportConfig
-        )
+        if (hardenedMode) {
+            HardenedLockedRow(
+                title = stringResource(R.string.config_import_title),
+                subtitle = stringResource(R.string.hardened_mode_import_locked),
+                position = GroupPosition.Bottom
+            )
+        } else {
+            SettingActionRow(
+                title = stringResource(R.string.config_import_title),
+                subtitle = stringResource(R.string.config_import_desc),
+                actionLabel = stringResource(R.string.config_import_action),
+                position = GroupPosition.Bottom,
+                onClick = policyCallbacks.onImportConfig
+            )
+        }
     }
 }
 
 @Composable
 private fun UpdatesGroup(
     autoCheckUpdates: Boolean,
+    hardenedMode: Boolean,
     onCheckedChange: (Boolean) -> Unit
 ) {
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(3.dp)
     ) {
-        SettingSwitchRow(
-            title = stringResource(R.string.pref_auto_check_updates_title),
-            subtitle = stringResource(R.string.pref_auto_check_updates_subtitle),
-            checked = autoCheckUpdates,
-            onCheckedChange = onCheckedChange,
-            position = GroupPosition.Single
-        )
+        if (hardenedMode) {
+            HardenedLockedRow(
+                title = stringResource(R.string.pref_auto_check_updates_title),
+                subtitle = stringResource(R.string.hardened_mode_updates_blocked)
+            )
+        } else {
+            SettingSwitchRow(
+                title = stringResource(R.string.pref_auto_check_updates_title),
+                subtitle = stringResource(R.string.pref_auto_check_updates_subtitle),
+                checked = autoCheckUpdates,
+                onCheckedChange = onCheckedChange,
+                position = GroupPosition.Single
+            )
+        }
     }
 }
 

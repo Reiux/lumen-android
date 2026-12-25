@@ -85,7 +85,12 @@ fun ManualUploadDestinationDialog(
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface
                 )
-                val accName = chosenAccount?.displayName ?: chosenAccount?.email
+                val safeEmail = chosenAccount?.email?.let {
+                    if (com.reiux.lumen.util.HardenedModePolicy.isEnabled) {
+                        com.reiux.lumen.util.HardenedAuthGate.maskEmailForDisplay(it)
+                    } else it
+                }
+                val accName = chosenAccount?.displayName ?: safeEmail
                 Text(
                     text = if (accName != null && accounts.size <= 1) {
                         stringResource(R.string.manual_upload_to_google_photos_account, accName)

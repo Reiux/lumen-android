@@ -409,43 +409,64 @@ class UploadForegroundService : Service() {
                 subText = if (totalInQueue > 0) "$fileIndex/$totalInQueue" else null
                 progressCurrent = batchPercentByCount
             } else {
-                title = context.getString(com.reiux.lumen.R.string.notif_uploading, currentName)
+                val hardened = com.reiux.lumen.util.HardenedModePolicy.isEnabled
+                title = if (hardened) {
+                    context.getString(com.reiux.lumen.R.string.notif_backup_title)
+                } else {
+                    context.getString(com.reiux.lumen.R.string.notif_uploading, currentName)
+                }
 
                 val countPrefix = if (totalInQueue > 1) "$fileIndex/$totalInQueue" else ""
-                val speedSuffix = if (!uploadSpeed.isNullOrEmpty()) " • $uploadSpeed" else ""
+                val speedSuffix = if (!hardened && !uploadSpeed.isNullOrEmpty()) " • $uploadSpeed" else ""
                 subText = if (countPrefix.isNotEmpty() && speedSuffix.isNotEmpty()) {
                     "$countPrefix$speedSuffix"
                 } else if (countPrefix.isNotEmpty()) {
                     countPrefix
-                } else if (!uploadSpeed.isNullOrEmpty()) {
+                } else if (speedSuffix.isNotEmpty()) {
                     uploadSpeed
                 } else null
 
                 when (currentItem?.status) {
                     UploadStatus.HASHING -> {
-                        text = context.getString(com.reiux.lumen.R.string.notif_checking_file)
+                        text = context.getString(
+                            if (hardened) com.reiux.lumen.R.string.hardened_notif_syncing_media
+                            else com.reiux.lumen.R.string.notif_checking_file
+                        )
                         progressCurrent = batchPercentByCount
                         progressIndeterminate = true
                     }
                     UploadStatus.CHECKING -> {
-                        text = context.getString(com.reiux.lumen.R.string.notif_checking_duplicates)
+                        text = context.getString(
+                            if (hardened) com.reiux.lumen.R.string.hardened_notif_syncing_media
+                            else com.reiux.lumen.R.string.notif_checking_duplicates
+                        )
                         progressCurrent = batchPercentByCount
                         progressIndeterminate = true
                     }
                     UploadStatus.UPLOADING -> {
                         val uploadedStr = formatBytesStatic(currentFileUploaded)
                         val totalStr = formatBytesStatic(currentFileSize)
-                        text = context.getString(com.reiux.lumen.R.string.notif_upload_progress, uploadedStr, totalStr, filePercent)
+                        text = if (hardened) {
+                            context.getString(com.reiux.lumen.R.string.hardened_notif_syncing_media)
+                        } else {
+                            context.getString(com.reiux.lumen.R.string.notif_upload_progress, uploadedStr, totalStr, filePercent)
+                        }
                         progressCurrent = if (totalInQueue > 1) batchPercentByCount else filePercent
                         progressIndeterminate = false
                     }
                     UploadStatus.COMMITTING -> {
-                        text = context.getString(com.reiux.lumen.R.string.notif_saving)
+                        text = context.getString(
+                            if (hardened) com.reiux.lumen.R.string.hardened_notif_syncing_media
+                            else com.reiux.lumen.R.string.notif_saving
+                        )
                         progressCurrent = batchPercentByCount
                         progressIndeterminate = false
                     }
                     else -> {
-                        text = context.getString(com.reiux.lumen.R.string.notif_preparing)
+                        text = context.getString(
+                            if (hardened) com.reiux.lumen.R.string.hardened_notif_syncing_media
+                            else com.reiux.lumen.R.string.notif_preparing
+                        )
                         progressCurrent = batchPercentByCount
                         progressIndeterminate = totalInQueue == 0
                     }

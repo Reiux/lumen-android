@@ -23,6 +23,7 @@ internal class PostBackupCleaner(
     ) {
         MediaFileReader.cleanupStagedFile(context, file)
         if (!item.allowDeleteAfterBackup) return
+        if (settingsRepository.settings.value.hardenedMode) return
 
         val deleteAfterBackupSetting = settingsRepository.settings.value.deleteAfterBackup
         val configuredFolders = settingsRepository.getAllFolders()
@@ -59,14 +60,7 @@ internal class PostBackupCleaner(
             return
         }
 
-        val blockedByOtherAccountFolder = configuredFolders.any { otherFolder ->
-            otherFolder.enabled &&
-                !otherFolder.accountEmail.equals(item.accountEmail, ignoreCase = true) &&
-                !deleteAfterBackupSetting &&
-                !otherFolder.deleteAfterBackup &&
-                FolderWatcherManager.isPathMatchingFolder(targetPath, otherFolder)
-        }
-        if (blockedByOtherAccountFolder) {
+        if (isBlockedByOtherAccountFolder(configuredFolders, item, deleteAfterBackupSetting, targetPath)) {
             LumenLogger.d("UploadEngine", opId = opId) {
                 "Skipping post-backup deletion for '${item.fileName}' (another account's enabled folder has deleteAfterBackup disabled)"
             }
@@ -74,6 +68,19 @@ internal class PostBackupCleaner(
         }
 
         deleteAndNotifyMediaScanner(targetFile, targetPath, item.fileName, opId)
+    }
+
+    private fun isBlockedByOtherAccountFolder(
+        configuredFolders: List<BackupFolder>,
+        item: UploadItem,
+        deleteAfterBackupSetting: Boolean,
+        targetPath: String
+    ): Boolean = configuredFolders.any { otherFolder ->
+        otherFolder.enabled &&
+            !otherFolder.accountEmail.equals(item.accountEmail, ignoreCase = true) &&
+            !deleteAfterBackupSetting &&
+            !otherFolder.deleteAfterBackup &&
+            FolderWatcherManager.isPathMatchingFolder(targetPath, otherFolder)
     }
 
     private fun deleteAndNotifyMediaScanner(targetFile: File, targetPath: String, fileName: String, opId: String) {

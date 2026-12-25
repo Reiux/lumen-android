@@ -983,8 +983,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun updateDeleteAfterBackup(enabled: Boolean) {
+        if (enabled && settings.value.hardenedMode) return
         LumenLogger.i("SettingsUI", "Delete photos after backup updated to: $enabled")
         if (!demoMode.handleUpdateSettings { it.copy(deleteAfterBackup = enabled) }) settingsRepo.updateDeleteAfterBackup(enabled)
+    }
+
+    fun updateHardenedMode(enabled: Boolean) {
+        LumenLogger.i("SettingsUI", "Hardened Mode updated to: $enabled")
+        if (demoMode.handleUpdateSettings {
+                if (enabled) it.copy(hardenedMode = true, deleteAfterBackup = false, saveLogsEnabled = false)
+                else it.copy(hardenedMode = false)
+            }
+        ) {
+            com.reiux.lumen.util.HardenedModePolicy.isEnabled = enabled
+            return
+        }
+        settingsRepo.updateHardenedMode(enabled)
+        LumenLogger.onHardenedModeChanged(enabled, app)
+        if (enabled) com.reiux.lumen.service.UpdateCheckWorker.cancelUpdateNotification(app)
+        viewModelScope.launch {
+            com.reiux.lumen.widget.LumenBackupWidget.requestUpdateAll(app)
+        }
     }
 
     fun updateEnableBlurEffects(enabled: Boolean) {
@@ -1052,6 +1071,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun updateSaveLogs(enabled: Boolean, context: Context) {
+        if (enabled && settings.value.hardenedMode) return
         LumenLogger.i("SettingsUI", "Save debug logs to file updated to: $enabled")
         if (demoMode.handleUpdateSettings { it.copy(saveLogsEnabled = enabled) }) return
         settingsRepo.updateSaveLogs(enabled)
@@ -1158,9 +1178,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _isAddingAccount.value = true
             _addAccountError.value = null
-            accountRepo.importCredentialString(credential)
+            accountRepo.verifyAndImportCredentialString(credential)
                 .onSuccess {
-                    LumenLogger.i("AccountsUI", "Successfully imported credential for: ${it.email}")
+                    LumenLogger.i("AccountsUI", "Verified and imported credential for: ${it.email}")
                     uploadRepo.clearAccountBlock(it.email)
                     _isAddingAccount.value = false
                 }

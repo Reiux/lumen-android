@@ -409,14 +409,9 @@ fun PredictiveAlertDialog(
     val state = remember { PredictiveBackDialogState({ currentOnDismiss() }, initialScale = if (reducedMotion) 1f else 0.88f) }
     state.StartEntrance()
 
-    val safeProperties = remember(properties) {
-        DialogProperties(
-            dismissOnBackPress = false,
-            dismissOnClickOutside = false,
-            securePolicy = properties.securePolicy,
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false
-        )
+    val hardenedSecure = com.reiux.lumen.util.HardenedModePolicy.isEnabled
+    val safeProperties = remember(properties, hardenedSecure) {
+        resolvePredictiveDialogProperties(properties, hardenedSecure)
     }
 
     Dialog(
@@ -620,3 +615,18 @@ fun PredictiveBackDialogContainer(
         content()
     }
 }
+
+private fun resolvePredictiveDialogProperties(
+    properties: DialogProperties,
+    hardenedSecure: Boolean
+): DialogProperties = DialogProperties(
+    dismissOnBackPress = false,
+    dismissOnClickOutside = false,
+    securePolicy = if (hardenedSecure) {
+        androidx.compose.ui.window.SecureFlagPolicy.SecureOn
+    } else {
+        properties.securePolicy
+    },
+    usePlatformDefaultWidth = false,
+    decorFitsSystemWindows = false
+)

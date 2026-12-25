@@ -94,26 +94,80 @@ internal fun rememberSettingsPolicyCallbacks(
         onDismissImport = { pendingImportPreview = null },
         onConfirmImport = { preview, replaceFolders, allowDeleteAfterBackup ->
             pendingImportPreview = null
-            applyConfirmedImport(activity, viewModel, preview, replaceFolders, allowDeleteAfterBackup)
+            val safeAllowDelete = allowDeleteAfterBackup && !viewModel.settings.value.hardenedMode
+            applyConfirmedImport(activity, viewModel, preview, replaceFolders, safeAllowDelete)
         }
     )
 
     return remember(viewModel, onOpenYearInLumen, onOpenTripAlbum) {
-        BackupPolicyCallbacks(
-            onUpdateSkipMeteredNetworks = { viewModel.updateSkipMeteredNetworks(it) },
-            onUpdateMinBatteryPercent = { viewModel.updateMinBatteryPercent(it) },
-            onUpdateQuietHours = { enabled, start, end -> viewModel.updateQuietHours(enabled, start, end) },
-            onOpenFreeUpSpace = { showFreeUpSheet = true },
-            onExportConfig = {
-                val stamp = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
-                exportLauncher.launch("lumen-config-$stamp.json")
-            },
-            onImportConfig = { importLauncher.launch(arrayOf("application/json", "text/plain")) },
+        buildPolicyCallbacks(
+            activity = activity,
+            viewModel = viewModel,
+            onOpenFreeUp = { showFreeUpSheet = true },
+            onLaunchExport = { exportLauncher.launch(it) },
+            onLaunchImport = { importLauncher.launch(arrayOf("application/json", "text/plain")) },
             onOpenYearInLumen = onOpenYearInLumen,
             onOpenTripAlbum = onOpenTripAlbum
         )
     }
 }
+
+@Suppress("LongParameterList")
+private fun buildPolicyCallbacks(
+    activity: Activity,
+    viewModel: MainViewModel,
+    onOpenFreeUp: () -> Unit,
+    onLaunchExport: (String) -> Unit,
+    onLaunchImport: () -> Unit,
+    onOpenYearInLumen: () -> Unit,
+    onOpenTripAlbum: () -> Unit
+): BackupPolicyCallbacks = BackupPolicyCallbacks(
+    onUpdateSkipMeteredNetworks = { viewModel.updateSkipMeteredNetworks(it) },
+    onUpdateMinBatteryPercent = { viewModel.updateMinBatteryPercent(it) },
+    onUpdateQuietHours = { enabled, start, end -> viewModel.updateQuietHours(enabled, start, end) },
+    onUpdateHardenedMode = { next ->
+        if (next) {
+            viewModel.updateHardenedMode(true)
+        } else {
+            com.reiux.lumen.util.HardenedAuthGate.authenticate(
+                activity = activity,
+                title = activity.getString(R.string.hardened_auth_disable_title),
+                subtitle = activity.getString(R.string.hardened_auth_disable_subtitle),
+                onAuthenticated = { viewModel.updateHardenedMode(false) }
+            )
+        }
+    },
+    onOpenFreeUpSpace = {
+        if (viewModel.settings.value.hardenedMode) {
+            Toast.makeText(activity, activity.getString(R.string.hardened_mode_cleanup_locked), Toast.LENGTH_SHORT).show()
+        } else {
+            onOpenFreeUp()
+        }
+    },
+    onExportConfig = {
+        val stamp = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
+        val fileName = "lumen-config-$stamp.json"
+        if (viewModel.settings.value.hardenedMode) {
+            com.reiux.lumen.util.HardenedAuthGate.authenticate(
+                activity = activity,
+                title = activity.getString(R.string.hardened_auth_export_title),
+                subtitle = activity.getString(R.string.hardened_auth_export_subtitle),
+                onAuthenticated = { onLaunchExport(fileName) }
+            )
+        } else {
+            onLaunchExport(fileName)
+        }
+    },
+    onImportConfig = {
+        if (viewModel.settings.value.hardenedMode) {
+            Toast.makeText(activity, activity.getString(R.string.hardened_mode_import_locked), Toast.LENGTH_SHORT).show()
+        } else {
+            onLaunchImport()
+        }
+    },
+    onOpenYearInLumen = onOpenYearInLumen,
+    onOpenTripAlbum = onOpenTripAlbum
+)
 
 @Suppress("LongParameterList")
 @Composable
@@ -159,7 +213,8 @@ private fun ConfigImportConfirmDialog(
 ) {
     var replaceFolders by remember { mutableStateOf(false) }
     var allowAutoDelete by remember { mutableStateOf(false) }
-    val asksAutoDelete = preview.requestsGlobalDeleteAfterBackup || preview.foldersRequestingDeleteAfterBackup > 0
+    val asksAutoDelete = !com.reiux.lumen.util.HardenedModePolicy.isEnabled &&
+        (preview.requestsGlobalDeleteAfterBackup || preview.foldersRequestingDeleteAfterBackup > 0)
 
     ExpressiveAlertDialog(
         onDismissRequest = onDismiss,

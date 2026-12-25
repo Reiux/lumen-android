@@ -25,8 +25,9 @@ class UpdateCheckWorker(
 
     override suspend fun doWork(): Result {
         val settingsRepo = com.reiux.lumen.LumenApplication.instance.settingsRepository
-        if (!settingsRepo.settings.value.autoCheckUpdates) {
-            LumenLogger.d("Updater") { "Auto-update checks are disabled in settings. Skipping background check." }
+        val currentSettings = settingsRepo.settings.value
+        if (currentSettings.hardenedMode || !currentSettings.autoCheckUpdates) {
+            LumenLogger.d("Updater") { "Auto-update checks are skipped (hardenedMode=${currentSettings.hardenedMode}, autoCheck=${currentSettings.autoCheckUpdates})." }
             return Result.success()
         }
 

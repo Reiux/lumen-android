@@ -91,6 +91,7 @@ object TrustedClock {
     fun onAppForegrounded(context: Context) {
         val app = context.applicationContext ?: context
         if (appContext == null) init(app) else recomputeVerifiedEpoch(app)
+        if (HardenedModePolicy.isEnabled) return
         val nowElapsed = safeElapsedRealtime()
         val needsRefresh = synchronized(lock) {
             val validAnchor = anchor?.let {
@@ -104,6 +105,7 @@ object TrustedClock {
     }
 
     suspend fun refreshFromNetwork(context: Context? = appContext): Boolean = withContext(Dispatchers.IO) {
+        if (HardenedModePolicy.isEnabled) return@withContext false
         val ctx = context?.applicationContext ?: appContext
         lastRefreshAttemptElapsedMs = safeElapsedRealtime()
         for (url in probeUrls) {

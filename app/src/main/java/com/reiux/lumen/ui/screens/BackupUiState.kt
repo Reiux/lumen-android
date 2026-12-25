@@ -87,6 +87,7 @@ data class BackupActions(
     val onConsumedScrollToAccountForNudge: () -> Unit = {},
     val onAccountSwipeNudgeShown: () -> Unit = {},
     val onAddAccountToken: (String) -> Unit = {},
+    val onAddAccountCredential: (String) -> Unit = {},
     val onRemoveAccount: (String) -> Unit = {},
     val onClearAddAccountError: () -> Unit = {},
     val onNavigateToAccounts: () -> Unit,

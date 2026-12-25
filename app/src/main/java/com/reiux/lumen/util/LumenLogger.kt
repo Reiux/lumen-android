@@ -200,10 +200,10 @@ object LumenLogger {
     fun init(context: Context, saveLogsEnabled: Boolean, isDevDiagnostics: Boolean = BuildConfig.DEBUG) {
         appContext = context.applicationContext
         logDir = File(context.cacheDir, "logs").apply { mkdirs() }
-        userSaveLogsEnabled = saveLogsEnabled
+        userSaveLogsEnabled = saveLogsEnabled && !HardenedModePolicy.isEnabled
         devDiagnosticsEnabled = isDevDiagnostics
         isVerboseEnabled = isDevDiagnostics || BuildConfig.DEBUG
-        isFileLoggingEnabled = userSaveLogsEnabled || devDiagnosticsEnabled
+        isFileLoggingEnabled = !HardenedModePolicy.isEnabled && (userSaveLogsEnabled || devDiagnosticsEnabled)
 
         installCrashHandler()
         startPeriodicSnapshot()
@@ -249,19 +249,30 @@ object LumenLogger {
     fun setDevDiagnostics(enabled: Boolean, context: Context? = null) {
         devDiagnosticsEnabled = enabled
         isVerboseEnabled = enabled || BuildConfig.DEBUG
-        isFileLoggingEnabled = userSaveLogsEnabled || devDiagnosticsEnabled
+        isFileLoggingEnabled = !HardenedModePolicy.isEnabled && (userSaveLogsEnabled || devDiagnosticsEnabled)
         context?.let { appContext = it.applicationContext }
         i("LumenLogger") { "devDiagnosticsEnabled set to: $enabled (isVerboseEnabled=$isVerboseEnabled, isFileLoggingEnabled=$isFileLoggingEnabled)" }
     }
 
     fun setFileLogging(enabled: Boolean, context: Context) {
         appContext = context.applicationContext
-        userSaveLogsEnabled = enabled
-        isFileLoggingEnabled = userSaveLogsEnabled || devDiagnosticsEnabled
+        userSaveLogsEnabled = enabled && !HardenedModePolicy.isEnabled
+        isFileLoggingEnabled = !HardenedModePolicy.isEnabled && (userSaveLogsEnabled || devDiagnosticsEnabled)
         if (logDir == null) {
             logDir = File(context.cacheDir, "logs").apply { mkdirs() }
         }
         i("LumenLogger") { "File logging changed: $enabled (effective=$isFileLoggingEnabled, dir=${logDir?.absolutePath})" }
+    }
+
+    fun onHardenedModeChanged(enabled: Boolean, context: Context) {
+        appContext = context.applicationContext
+        if (enabled) {
+            userSaveLogsEnabled = false
+            isFileLoggingEnabled = false
+            clearLogs(context)
+        } else {
+            isFileLoggingEnabled = userSaveLogsEnabled || devDiagnosticsEnabled
+        }
     }
 
     fun setCategoryEnabled(category: LogCategory, enabled: Boolean) {
@@ -802,6 +813,7 @@ object LumenLogger {
     }
 
     fun exportLogs(context: Context) {
+        if (HardenedModePolicy.isEnabled) return
         val dir = logDir ?: return
         scope.launch(Dispatchers.IO) {
             try {

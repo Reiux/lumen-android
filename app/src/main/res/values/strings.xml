@@ -158,15 +158,37 @@
     <!-- Onboarding Screen -->
     <string name="onboarding_welcome_title">Welcome to Lumen</string>
     <string name="onboarding_welcome_desc">Private, original-quality Google Photos backup for your photos and videos.</string>
+    <string name="onboarding_welcome_hero_title">Your photos, straight to Google Photos</string>
+    <string name="onboarding_welcome_hero_hardened_note">What stays locked in Hardened Mode</string>
+    <string name="onboarding_mode_section_label">Choose your setup mode</string>
+    <string name="onboarding_mode_standard">Standard</string>
+    <string name="onboarding_mode_standard_desc">Built-in sign-in, custom accent palettes, and optional space cleanup.</string>
+    <string name="onboarding_mode_hardened">Hardened</string>
+    <string name="onboarding_mode_hardened_desc">Read-only storage, Google-only traffic, and no screenshots or disk logs.</string>
     <string name="onboarding_btn_get_started">Get Started</string>
+    <string name="onboarding_btn_grant_permissions">Grant permissions</string>
     <string name="onboarding_btn_next">Next</string>
     <string name="onboarding_btn_back">Back</string>
     <string name="onboarding_btn_finish">Start Using Lumen</string>
     <string name="onboarding_permissions_title">Grant Permissions</string>
     <string name="onboarding_permissions_desc">Lumen needs access to storage and notifications to back up your media automatically.</string>
     <string name="onboarding_account_title">Connect Account</string>
+    <string name="onboarding_account_folders_title">Account &amp; Folders</string>
+    <string name="onboarding_account_folders_desc">Link your Google account and pick which device folders to watch.</string>
     <string name="onboarding_folders_title">Choose Folders</string>
     <string name="onboarding_folders_desc">Select which folders on your device to back up.</string>
+    <string name="onboarding_folders_section_label">Starter folders</string>
+    <string name="onboarding_ready_title">Ready to back up</string>
+    <string name="onboarding_ready_desc">Review your setup and upload defaults before starting.</string>
+    <string name="onboarding_ready_summary_account">Account</string>
+    <string name="onboarding_ready_summary_account_none">Not linked yet (add anytime in Accounts)</string>
+    <string name="onboarding_ready_summary_folders">Folders</string>
+    <string name="onboarding_ready_summary_folders_count">%1$d enabled</string>
+    <string name="onboarding_ready_summary_folders_none">None selected yet</string>
+    <string name="onboarding_ready_summary_mode">Security mode</string>
+    <string name="onboarding_ready_summary_mode_hardened">Hardened</string>
+    <string name="onboarding_ready_summary_mode_standard">Standard</string>
+    <string name="onboarding_ready_defaults_label">Upload defaults</string>
     <!-- General Common -->
     <string name="btn_save">Save</string>
     <string name="btn_cancel">Cancel</string>
@@ -813,11 +835,51 @@
     <string name="seasonal_unlock_body_new_year">Midnight navy and champagne gold are now yours to keep in Accent Palette.</string>
     <string name="seasonal_unlock_apply">Apply theme</string>
     <string name="seasonal_unlock_keep">Keep current</string>
+
+    <!-- Hardened Mode -->
+    <string name="settings_privacy_security_title">Privacy &amp; Security</string>
+    <string name="pref_hardened_mode_title">Hardened Mode</string>
+    <string name="pref_hardened_mode_desc">Lock down screenshots, local file deletion, disk logs, and non-Google network requests</string>
+    <string name="hardened_rule_screen">Screenshots and Recents previews blocked</string>
+    <string name="hardened_rule_network">Network restricted to Google auth &amp; Photos hosts (updates paused)</string>
+    <string name="hardened_rule_readonly">Local media read-only (auto-delete and Free Up Space locked)</string>
+    <string name="hardened_rule_logs">Diagnostic log files disabled and cleared</string>
+    <string name="hardened_rule_keystore">Fail-closed encrypted storage and masked token input</string>
+    <string name="hardened_dialog_title">Turn on Hardened Mode?</string>
+    <string name="hardened_dialog_body">Lumen will immediately block screenshots, set local storage to read-only (turning off Auto-delete), wipe saved diagnostic logs, pause GitHub update checks, and block non-Google traffic.\n\nYou can turn this off anytime.</string>
+    <string name="hardened_dialog_confirm">Enable</string>
+    <string name="hardened_mode_cleanup_locked">Locked while Hardened Mode is on</string>
+    <string name="hardened_mode_updates_blocked">Update checks are paused in Hardened Mode</string>
+    <string name="hardened_mode_logs_locked">Disabled and cleared while Hardened Mode is on</string>
+    <string name="hardened_mode_import_locked">Config import is locked while Hardened Mode is on</string>
+    <string name="hardened_header_badge">Hardened</string>
+    <string name="hardened_notif_syncing_media">Syncing media</string>
+    <string name="hardened_widget_folders_redacted">Protected folders (%1$d active)</string>
+    <string name="hardened_palette_locked_title">Hardened theme active</string>
+    <string name="hardened_palette_locked_desc">Your saved accent palette returns when Hardened Mode is turned off.</string>
+    <string name="hardened_accounts_locked_title">Accounts locked</string>
+    <string name="hardened_accounts_locked_desc">Verify your identity to view or edit connected accounts while Hardened Mode is active.</string>
+    <string name="hardened_accounts_unlock_btn">Unlock</string>
+    <string name="hardened_auth_accounts_title">Unlock Accounts</string>
+    <string name="hardened_auth_accounts_subtitle">Confirm your biometrics or device PIN to view accounts</string>
+    <string name="hardened_auth_disable_title">Turn off Hardened Mode</string>
+    <string name="hardened_auth_disable_subtitle">Confirm your biometrics or device PIN to disable Hardened Mode</string>
+    <string name="hardened_auth_export_title">Export settings</string>
+    <string name="hardened_auth_export_subtitle">Confirm your biometrics or device PIN before exporting</string>
+    <string name="hardened_token_guide_title">How to get your token</string>
+    <string name="hardened_token_guide_webview_note">In-app browser sign-in is disabled in Hardened Mode.</string>
+    <string name="hardened_token_guide_steps">1. On Android (no PC): open accounts.google.com/EmbeddedSetup in a Chromium browser with extensions (such as Kiwi, Lemur, or Mises) + Cookie-Editor, sign in, and copy the oauth_token cookie.\n2. On desktop: open the same link in Chrome/Chromium, sign in, press F12 → Application → Cookies, and copy oauth_token.\n3. Or turn off Hardened Mode briefly to use built-in sign-in, then turn it back on.</string>
+    <string name="hardened_token_guide_copy_link">Copy sign-in link</string>
+    <string name="hardened_token_guide_link_copied">Sign-in link copied</string>
     <string name="about_matrix_title">SYSTEM OVERRIDE</string>
     <string name="about_matrix_body">There is no spoon. Only raw photos.\n\nYou have unlocked the Matrix theme in Settings.</string>
     <string name="about_matrix_ack">Acknowledge</string>
     <string name="cd_change_avatar">Change profile picture</string>
     <string name="cd_remove_account">Remove account</string>
+    <string name="cd_show_token">Show token</string>
+    <string name="cd_hide_token">Hide token</string>
+    <string name="account_invalid_oauth_format">Must be a Google oauth_token starting with oauth2_4/</string>
+    <string name="account_invalid_credential_format">Must include a valid Email= and Token=aas_et/...</string>
     <string name="update_download_failed_retry">Download failed. Tap Update Now to try again.</string>
 
     <!-- What's New -->

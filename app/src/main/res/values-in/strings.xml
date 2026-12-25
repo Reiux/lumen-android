@@ -157,16 +157,38 @@
     <string name="about_dev_unlocked">Opsi pengembang telah aktif</string>
     <!-- Onboarding Screen -->
     <string name="onboarding_welcome_title">Selamat Datang di Lumen</string>
-    <string name="onboarding_welcome_desc">Pencadangan Google Foto privat dengan kualitas asli untuk foto dan video Anda.</string>
+    <string name="onboarding_welcome_desc">Pencadangan Google Foto privat berkualitas asli untuk foto dan video Anda.</string>
+    <string name="onboarding_welcome_hero_title">Foto Anda, langsung ke Google Foto</string>
+    <string name="onboarding_welcome_hero_hardened_note">Yang tetap terkunci di Mode Diperketat</string>
+    <string name="onboarding_mode_section_label">Pilih mode penyiapan</string>
+    <string name="onboarding_mode_standard">Standar</string>
+    <string name="onboarding_mode_standard_desc">Masuk langsung, palet aksen pilihan, dan pembersihan ruang opsional.</string>
+    <string name="onboarding_mode_hardened">Diperketat</string>
+    <string name="onboarding_mode_hardened_desc">Penyimpanan hanya-baca, koneksi khusus Google, tanpa tangkapan layar atau log di disk.</string>
     <string name="onboarding_btn_get_started">Mulai</string>
+    <string name="onboarding_btn_grant_permissions">Berikan izin</string>
     <string name="onboarding_btn_next">Lanjut</string>
     <string name="onboarding_btn_back">Kembali</string>
     <string name="onboarding_btn_finish">Mulai Gunakan Lumen</string>
     <string name="onboarding_permissions_title">Berikan Izin</string>
-    <string name="onboarding_permissions_desc">Lumen membutuhkan akses ke penyimpanan dan notifikasi untuk mencadangkan media Anda secara otomatis.</string>
+    <string name="onboarding_permissions_desc">Lumen membutuhkan akses penyimpanan dan notifikasi untuk mencadangkan media Anda secara otomatis.</string>
     <string name="onboarding_account_title">Hubungkan Akun</string>
+    <string name="onboarding_account_folders_title">Akun &amp; Folder</string>
+    <string name="onboarding_account_folders_desc">Tautkan akun Google Anda dan pilih folder perangkat yang akan dipantau.</string>
     <string name="onboarding_folders_title">Pilih Folder</string>
     <string name="onboarding_folders_desc">Pilih folder di perangkat Anda yang ingin dicadangkan.</string>
+    <string name="onboarding_folders_section_label">Folder awal</string>
+    <string name="onboarding_ready_title">Siap mencadangkan</string>
+    <string name="onboarding_ready_desc">Tinjau penyiapan dan preferensi unggahan Anda sebelum memulai.</string>
+    <string name="onboarding_ready_summary_account">Akun</string>
+    <string name="onboarding_ready_summary_account_none">Belum ditautkan (bisa ditambah kapan saja di Akun)</string>
+    <string name="onboarding_ready_summary_folders">Folder</string>
+    <string name="onboarding_ready_summary_folders_count">%1$d aktif</string>
+    <string name="onboarding_ready_summary_folders_none">Belum ada yang dipilih</string>
+    <string name="onboarding_ready_summary_mode">Mode keamanan</string>
+    <string name="onboarding_ready_summary_mode_hardened">Diperketat</string>
+    <string name="onboarding_ready_summary_mode_standard">Standar</string>
+    <string name="onboarding_ready_defaults_label">Preferensi bawaan</string>
     <!-- General Common -->
     <string name="btn_save">Simpan</string>
     <string name="btn_cancel">Batal</string>
@@ -570,7 +592,7 @@
     <string name="onboarding_btn_set_account_later">Atur Akun Nanti</string>
     <string name="onboarding_privacy_title">Keamanan &amp; Privasi Akun</string>
     <string name="onboarding_privacy_desc_short">Lumen tidak pernah melihat atau menyimpan kata sandi Anda. Aplikasi ini menggunakan token OAuth yang hanya mengizinkan pengunggahan media langsung ke Google Foto.</string>
-    <string name="onboarding_privacy_desc">Lumen tidak pernah melihat atau menyimpan kata sandi Anda dan tidak memiliki akses ke Akun Google Anda. Aplikasi ini menggunakan token OAuth yang hanya mengizinkan pengunggahan media langsung ke Google Foto (photos.googleapis.com).</string>
+    <string name="onboarding_privacy_desc">Lumen tidak pernah melihat atau menyimpan kata sandi Anda dan tidak memiliki akses ke Akun Google Anda. Aplikasi ini memakai token OAuth yang hanya mengizinkan pengunggahan media langsung ke Google Foto (photos.googleapis.com).</string>
     <string name="onboarding_permissions_setup_desc">Untuk menemukan Folder Perangkat dan menjalankan pencadangan di latar belakang, Lumen memerlukan beberapa izin standar.</string>
     <string name="onboarding_perm_media_title">Foto &amp; Video</string>
     <string name="onboarding_perm_notifs_title">Notifikasi</string>
@@ -715,7 +737,7 @@
     <string name="config_import_title">Impor setelan</string>
     <string name="config_import_desc">Muat setelan dan aturan folder dari file cadangan Lumen</string>
     <string name="config_import_confirm_title">Impor setelan?</string>
-    <string name="config_import_confirm_summary">Siap mengimpor %1$d folder dan %2$d tautan album. Pilih apakah ingin menggabungkan atau mengganti daftar folder.</string>
+    <string name="config_import_confirm_summary">Siap mengimpor %1$d folder dan %2$d tautan album. Pilih untuk menggabungkan atau mengganti daftar folder.</string>
     <string name="config_import_merge_folders">Gabungkan folder</string>
     <string name="config_import_replace_folders">Ganti folder</string>
     <string name="config_import_allow_auto_delete">Izinkan hapus otomatis setelah dicadangkan (diminta oleh file)</string>
@@ -813,11 +835,51 @@
     <string name="seasonal_unlock_body_new_year">Biru tengah malam dan emas sampanye kini tersimpan permanen di Palet Aksen.</string>
     <string name="seasonal_unlock_apply">Terapkan tema</string>
     <string name="seasonal_unlock_keep">Tetap sekarang</string>
+
+    <!-- Hardened Mode -->
+    <string name="settings_privacy_security_title">Privasi &amp; Keamanan</string>
+    <string name="pref_hardened_mode_title">Mode Diperketat</string>
+    <string name="pref_hardened_mode_desc">Blokir tangkapan layar, hapus file lokal, log di disk, dan koneksi non-Google</string>
+    <string name="hardened_rule_screen">Tangkapan layar dan pratinjau aplikasi terbaru diblokir</string>
+    <string name="hardened_rule_network">Jaringan dibatasi ke host auth &amp; Google Foto (pembaruan dijeda)</string>
+    <string name="hardened_rule_readonly">Media lokal hanya-baca (hapus otomatis &amp; Kosongkan Ruang dikunci)</string>
+    <string name="hardened_rule_logs">File log diagnostik dimatikan dan dibersihkan</string>
+    <string name="hardened_rule_keystore">Penyimpanan terenkripsi fail-closed dan input token disamarkan</string>
+    <string name="hardened_dialog_title">Aktifkan Mode Diperketat?</string>
+    <string name="hardened_dialog_body">Lumen akan langsung memblokir tangkapan layar, membuat penyimpanan lokal hanya-baca (mematikan hapus otomatis), menghapus log diagnostik tersimpan, menjeda pembaruan GitHub, dan memblokir koneksi di luar Google.\n\nAnda dapat mematikannya kapan saja.</string>
+    <string name="hardened_dialog_confirm">Aktifkan</string>
+    <string name="hardened_mode_cleanup_locked">Dikunci saat Mode Diperketat aktif</string>
+    <string name="hardened_mode_updates_blocked">Pemeriksaan pembaruan dijeda saat Mode Diperketat aktif</string>
+    <string name="hardened_mode_logs_locked">Dimatikan dan dibersihkan saat Mode Diperketat aktif</string>
+    <string name="hardened_mode_import_locked">Impor setelan dikunci saat Mode Diperketat aktif</string>
+    <string name="hardened_header_badge">Diperketat</string>
+    <string name="hardened_notif_syncing_media">Menyinkronkan media</string>
+    <string name="hardened_widget_folders_redacted">Folder dilindungi (%1$d aktif)</string>
+    <string name="hardened_palette_locked_title">Tema Diperketat aktif</string>
+    <string name="hardened_palette_locked_desc">Palet aksen Anda kembali otomatis saat Mode Diperketat dimatikan.</string>
+    <string name="hardened_accounts_locked_title">Akun dikunci</string>
+    <string name="hardened_accounts_locked_desc">Verifikasi identitas Anda untuk melihat atau mengubah akun saat Mode Diperketat aktif.</string>
+    <string name="hardened_accounts_unlock_btn">Buka kunci</string>
+    <string name="hardened_auth_accounts_title">Buka Akun</string>
+    <string name="hardened_auth_accounts_subtitle">Konfirmasi biometrik atau PIN perangkat untuk melihat akun</string>
+    <string name="hardened_auth_disable_title">Matikan Mode Diperketat</string>
+    <string name="hardened_auth_disable_subtitle">Konfirmasi biometrik atau PIN perangkat untuk menonaktifkan Mode Diperketat</string>
+    <string name="hardened_auth_export_title">Ekspor setelan</string>
+    <string name="hardened_auth_export_subtitle">Konfirmasi biometrik atau PIN perangkat sebelum mengekspor</string>
+    <string name="hardened_token_guide_title">Cara mendapatkan token</string>
+    <string name="hardened_token_guide_webview_note">Masuk lewat browser dalam aplikasi dimatikan saat Mode Diperketat aktif.</string>
+    <string name="hardened_token_guide_steps">1. Di Android (tanpa PC): buka accounts.google.com/EmbeddedSetup di browser Chromium yang mendukung ekstensi (seperti Kiwi, Lemur, atau Mises) + Cookie-Editor, masuk, lalu salin cookie oauth_token.\n2. Di komputer: buka tautan yang sama di Chrome/Chromium, masuk, tekan F12 → Application → Cookies, lalu salin oauth_token.\n3. Atau matikan Mode Diperketat sebentar untuk masuk langsung, lalu aktifkan kembali.</string>
+    <string name="hardened_token_guide_copy_link">Salin tautan masuk</string>
+    <string name="hardened_token_guide_link_copied">Tautan masuk disalin</string>
     <string name="about_matrix_title">PENGAMBILALIHAN SISTEM</string>
     <string name="about_matrix_body">Tidak ada sendok. Hanya foto mentah.\n\nAnda telah membuka tema Matrix di Setelan.</string>
     <string name="about_matrix_ack">Mengerti</string>
     <string name="cd_change_avatar">Ubah foto profil</string>
     <string name="cd_remove_account">Hapus akun</string>
+    <string name="cd_show_token">Tampilkan token</string>
+    <string name="cd_hide_token">Sembunyikan token</string>
+    <string name="account_invalid_oauth_format">Harus berupa oauth_token Google yang diawali oauth2_4/</string>
+    <string name="account_invalid_credential_format">Harus berisi Email= yang valid dan Token=aas_et/...</string>
     <string name="update_download_failed_retry">Unduhan gagal. Ketuk Perbarui Sekarang untuk mencoba lagi.</string>
 
     <!-- What's New -->

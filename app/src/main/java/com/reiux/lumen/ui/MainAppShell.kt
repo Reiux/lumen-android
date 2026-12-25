@@ -65,6 +65,7 @@ import com.reiux.lumen.ui.components.ExpressiveNavRail
 import com.reiux.lumen.ui.components.FallingSnowOverlay
 import com.reiux.lumen.ui.components.FlyingBatOverlay
 import com.reiux.lumen.ui.components.FoldPosture
+import com.reiux.lumen.ui.components.HardenedAccountsGateHost
 import com.reiux.lumen.ui.components.LocalBlurEffectsEnabled
 import com.reiux.lumen.ui.components.LocalFoldPosture
 import com.reiux.lumen.ui.components.ManualUploadDestinationDialog
@@ -199,7 +200,7 @@ internal fun LumenAppShell(
     }
 
     CompositionLocalProvider(
-        LocalBlurEffectsEnabled provides settings.enableBlurEffects,
+        LocalBlurEffectsEnabled provides (settings.enableBlurEffects && !settings.hardenedMode),
         LocalFoldPosture provides foldPosture,
         com.reiux.lumen.ui.screens.LocalBackupPolicyCallbacks provides policyCallbacks
     ) {
@@ -345,7 +346,7 @@ internal fun LumenAppShell(
             )
 
             LumenLightsOffOverlay(
-                visible = playLightsOffAnim,
+                visible = playLightsOffAnim && !settings.hardenedMode,
                 reducedMotion = reducedMotion,
                 onFinished = { playLightsOffAnim = false }
             )
@@ -411,7 +412,7 @@ internal fun LumenAppShell(
 
             SeasonalUnlockAutoTrigger(
                 context = activity,
-                activeSeason = activeSeason,
+                activeSeason = if (settings.hardenedMode) Season.NONE else activeSeason,
                 hasCompletedOnboarding = settings.hasCompletedOnboarding,
                 isMockMode = isMockMode,
                 onUnlockReady = { pendingSeasonalUnlock = it }
@@ -445,12 +446,16 @@ internal fun LumenAppShell(
                 )
             }
 
-            val ambientSeason = remember(settings.colorPreset, settings.forcedSeason, activeSeason) {
-                com.reiux.lumen.util.resolveAmbientOverlaySeason(
-                    colorPreset = settings.colorPreset,
-                    forcedSeason = settings.forcedSeason,
-                    calendarSeason = activeSeason
-                )
+            val ambientSeason = remember(settings.colorPreset, settings.forcedSeason, activeSeason, settings.hardenedMode) {
+                if (settings.hardenedMode) {
+                    Season.NONE
+                } else {
+                    com.reiux.lumen.util.resolveAmbientOverlaySeason(
+                        colorPreset = settings.colorPreset,
+                        forcedSeason = settings.forcedSeason,
+                        calendarSeason = activeSeason
+                    )
+                }
             }
             FallingSnowOverlay(enabled = ambientSeason == Season.CHRISTMAS)
             FlyingBatOverlay(enabled = ambientSeason == Season.HALLOWEEN)
@@ -500,7 +505,11 @@ private fun LumenPrimaryContent(
         }
     }
 
-    val underlyingBlurDp = if (settings.enableBlurEffects) (predictiveBackProgress * 6).dp else 0.dp
+    val underlyingBlurDp = if (settings.enableBlurEffects && !settings.hardenedMode) {
+        (predictiveBackProgress * 6).dp
+    } else {
+        0.dp
+    }
     val isMatrixActive = com.reiux.lumen.ui.components.isMatrixThemeActive()
     val rootSurfaceColor = if (isMatrixActive) androidx.compose.ui.graphics.Color.Transparent else MaterialTheme.colorScheme.surface
     Box(
@@ -725,6 +734,7 @@ private fun LumenTabDestination(
                     viewModel.selectDestination(NavDestination.ACCOUNTS)
                 },
                 onAddAccountToken = { viewModel.addAccountWithToken(it) },
+                onAddAccountCredential = { viewModel.addAccountWithCredential(it) },
                 onRemoveAccount = { viewModel.removeAccount(it) },
                 onClearAddAccountError = { viewModel.clearAddAccountError() },
                 onUnlockPrismTheme = { viewModel.unlockPrismTheme() },
@@ -765,24 +775,29 @@ private fun LumenTabDestination(
             isOnline = isOnline && !simulateOffline
         )
 
-        NavDestination.ACCOUNTS -> AccountsScreen(
-            accounts = accounts,
-            selectedAccount = selectedAccount,
-            folders = settings.folders,
-            albums = remoteAlbums,
-            onSelectAccount = { viewModel.selectAccount(it) },
-            onAddAccountToken = { viewModel.addAccountWithToken(it) },
-            onAddAccountCredential = { viewModel.addAccountWithCredential(it) },
-            onUpdateDisplayName = { email, name -> viewModel.updateDisplayName(email, name) },
-            onUpdateAvatar = { email, uri -> viewModel.updateAccountAvatar(email, uri, activity) },
-            onRemoveAccount = { viewModel.removeAccount(it) },
-            onClearError = { viewModel.clearAddAccountError() },
-            isAddingAccount = isAddingAccount,
-            addAccountError = addAccountError,
-            isUploading = isUploading,
-            hasAcknowledgedAccountRisk = settings.hasAcknowledgedAccountRisk,
-            onAcknowledgeRisk = { viewModel.acknowledgeAccountRisk() }
-        )
+        NavDestination.ACCOUNTS -> HardenedAccountsGateHost(
+            activity = activity,
+            hardenedMode = settings.hardenedMode
+        ) {
+            AccountsScreen(
+                accounts = accounts,
+                selectedAccount = selectedAccount,
+                folders = settings.folders,
+                albums = remoteAlbums,
+                onSelectAccount = { viewModel.selectAccount(it) },
+                onAddAccountToken = { viewModel.addAccountWithToken(it) },
+                onAddAccountCredential = { viewModel.addAccountWithCredential(it) },
+                onUpdateDisplayName = { email, name -> viewModel.updateDisplayName(email, name) },
+                onUpdateAvatar = { email, uri -> viewModel.updateAccountAvatar(email, uri, activity) },
+                onRemoveAccount = { viewModel.removeAccount(it) },
+                onClearError = { viewModel.clearAddAccountError() },
+                isAddingAccount = isAddingAccount,
+                addAccountError = addAccountError,
+                isUploading = isUploading,
+                hasAcknowledgedAccountRisk = settings.hasAcknowledgedAccountRisk,
+                onAcknowledgeRisk = { viewModel.acknowledgeAccountRisk() }
+            )
+        }
 
         NavDestination.SETTINGS -> SettingsScreen(
             settings = settings,

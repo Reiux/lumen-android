@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -25,19 +26,25 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import com.reiux.lumen.R
@@ -54,17 +61,21 @@ fun AddAccountDialog(
     onAcknowledgeRisk: () -> Unit = {},
     isManualOnly: Boolean = false
 ) {
+    val hardenedActive = com.reiux.lumen.util.HardenedModePolicy.isEnabled
+    val effectiveManualOnly = isManualOnly || hardenedActive
     var showWebView by rememberSaveable { mutableStateOf(false) }
-    var input by rememberSaveable { mutableStateOf("") }
+    var input by remember { mutableStateOf("") }
+    var revealSecretInput by remember { mutableStateOf(false) }
+    val maskTokenInput = hardenedActive && !revealSecretInput
     var isRawCredential by rememberSaveable { mutableStateOf(false) }
-    var showManualInput by rememberSaveable(isManualOnly) { mutableStateOf(isManualOnly) }
+    var showManualInput by rememberSaveable(effectiveManualOnly) { mutableStateOf(effectiveManualOnly) }
     var localAcknowledged by rememberSaveable(hasAcknowledgedAccountRisk) { mutableStateOf(hasAcknowledgedAccountRisk) }
 
     val configuration = LocalConfiguration.current
     val isWideLayout = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE || configuration.screenWidthDp >= 600
     val foldPosture = LocalFoldPosture.current
 
-    if (showWebView) {
+    if (showWebView && !effectiveManualOnly) {
         GoogleSignInWebViewDialog(
             onDismiss = { showWebView = false },
             onTokenCaptured = { token ->
@@ -90,7 +101,7 @@ fun AddAccountDialog(
                 .padding(horizontal = 4.dp)
         } else {
             Modifier
-                .widthIn(min = 340.dp, max = if (isWideLayout) 560.dp else 500.dp)
+                .widthIn(min = 280.dp, max = if (isWideLayout) 560.dp else 500.dp)
                 .padding(horizontal = 16.dp)
         },
         title = {
@@ -170,7 +181,7 @@ fun AddAccountDialog(
                     }
                 }
 
-                if (!isManualOnly) {
+                if (!effectiveManualOnly) {
                     ExpressiveButton(
                         onClick = {
                             onClearError()
@@ -178,7 +189,7 @@ fun AddAccountDialog(
                         },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(52.dp),
+                            .heightIn(min = 52.dp),
                         enabled = !isLoading && localAcknowledged
                     ) {
                         if (isLoading && !showManualInput) {
@@ -232,6 +243,17 @@ fun AddAccountDialog(
                 }
 
                 if (showManualInput) {
+                    if (hardenedActive) {
+                        HardenedTokenGuideCard()
+                        Spacer(modifier = Modifier.height(12.dp))
+                    }
+                    val trimmedInput = input.trim()
+                    val isFormatValid = if (isRawCredential) {
+                        com.reiux.lumen.data.repository.AccountRepository.isValidCredentialFormat(trimmedInput)
+                    } else {
+                        com.reiux.lumen.data.repository.AccountRepository.isValidOAuthTokenFormat(trimmedInput)
+                    }
+                    val showInlineFormatError = trimmedInput.isNotEmpty() && !isFormatValid
                     Text(
                         text = if (isRawCredential)
                             stringResource(R.string.account_paste_credential_hint)
@@ -247,17 +269,43 @@ fun AddAccountDialog(
                         value = input,
                         onValueChange = {
                             input = it
-                            if (it.contains("androidId=") && it.contains("Email=")) {
+                            if ((it.contains("androidId=") || it.contains("Token=")) && it.contains("Email=")) {
                                 isRawCredential = true
+                            } else if (it.trim().removePrefix("oauth_token=").startsWith("oauth2_4/")) {
+                                isRawCredential = false
                             }
                         },
                         label = { Text(if (isRawCredential) stringResource(R.string.account_field_credential) else stringResource(R.string.account_field_oauth)) },
                         placeholder = {
-                            Text(if (isRawCredential) "androidId=...&Email=..." else "oauth_token=...")
+                            Text(if (isRawCredential) "Email=...&Token=aas_et/..." else "oauth2_4/...")
                         },
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(12.dp),
-                        isError = errorMessage != null,
+                        maxLines = 3,
+                        visualTransformation = if (maskTokenInput) PasswordVisualTransformation() else VisualTransformation.None,
+                        trailingIcon = if (hardenedActive) {
+                            {
+                                IconButton(onClick = { revealSecretInput = !revealSecretInput }) {
+                                    Icon(
+                                        imageVector = if (revealSecretInput) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                        contentDescription = stringResource(
+                                            if (revealSecretInput) R.string.cd_hide_token else R.string.cd_show_token
+                                        )
+                                    )
+                                }
+                            }
+                        } else null,
+                        supportingText = if (showInlineFormatError) {
+                            {
+                                Text(
+                                    text = stringResource(
+                                        if (isRawCredential) R.string.account_invalid_credential_format
+                                        else R.string.account_invalid_oauth_format
+                                    )
+                                )
+                            }
+                        } else null,
+                        isError = errorMessage != null || showInlineFormatError,
                         enabled = localAcknowledged
                     )
 
@@ -277,15 +325,21 @@ fun AddAccountDialog(
         },
         confirmButton = {
             if (showManualInput) {
+                val trimmedInput = input.trim()
+                val canSubmit = if (isRawCredential) {
+                    com.reiux.lumen.data.repository.AccountRepository.isValidCredentialFormat(trimmedInput)
+                } else {
+                    com.reiux.lumen.data.repository.AccountRepository.isValidOAuthTokenFormat(trimmedInput)
+                }
                 ExpressiveButton(
                     onClick = {
                         if (isRawCredential) {
-                            onSubmitCredential(input.trim())
+                            onSubmitCredential(trimmedInput)
                         } else {
-                            onSubmitToken(input.trim())
+                            onSubmitToken(trimmedInput)
                         }
                     },
-                    enabled = input.isNotBlank() && !isLoading && localAcknowledged
+                    enabled = canSubmit && !isLoading && localAcknowledged
                 ) {
                     if (isLoading) {
                         ExpressiveLoadingIndicator(

@@ -26,14 +26,15 @@ class GoogleAuthClient(
         .followSslRedirects(false)
         .build()
 ) {
-    private val httpClient: OkHttpClient = if (!httpClient.followRedirects && !httpClient.followSslRedirects) {
-        httpClient
-    } else {
-        httpClient.newBuilder()
-            .followRedirects(false)
-            .followSslRedirects(false)
-            .build()
-    }
+    private val httpClient: OkHttpClient = httpClient.newBuilder()
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .addInterceptor(
+            com.reiux.lumen.util.HardenedModePolicy.createHostGuardInterceptor(
+                com.reiux.lumen.util.HardenedModePolicy.AUTH_ALLOWED_HOSTS
+            )
+        )
+        .build()
     private val tokenCache = ConcurrentHashMap<String, CachedToken>()
     private val refreshLocks = ConcurrentHashMap<String, Mutex>()
     private val refreshGenerations = ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicLong>()

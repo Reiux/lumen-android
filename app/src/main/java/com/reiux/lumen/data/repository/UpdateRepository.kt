@@ -37,6 +37,7 @@ class UpdateRepository(
     }
 
     suspend fun checkForUpdates(currentVersion: String): UpdateInfo? = withContext(Dispatchers.IO) {
+        if (com.reiux.lumen.util.HardenedModePolicy.isEnabled) return@withContext null
         try {
             val request = Request.Builder()
                 .url(LATEST_RELEASE_API_URL)
@@ -271,6 +272,9 @@ class UpdateRepository(
         destFile: File,
         expectedSha256Override: String? = null
     ): Flow<Int> = flow {
+        if (com.reiux.lumen.util.HardenedModePolicy.isEnabled) {
+            throw IOException("Update downloads are blocked in Hardened Mode")
+        }
         if (!isAllowedInitialDownloadUrl(url)) {
             throw SecurityException("Untrusted or insecure download URL: $url")
         }

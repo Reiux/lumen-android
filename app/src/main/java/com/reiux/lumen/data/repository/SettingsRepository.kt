@@ -55,7 +55,7 @@ class SettingsRepository(
             uploadThreads = prefs.getInt(KEY_UPLOAD_THREADS, 2),
             colorPreset = prefs.getString(KEY_COLOR_PRESET, "Dynamic") ?: "Dynamic",
             notificationsEnabled = prefs.getBoolean(KEY_NOTIFICATIONS, true),
-            saveLogsEnabled = prefs.getBoolean(KEY_SAVE_LOGS, false),
+            saveLogsEnabled = if (prefs.getBoolean(KEY_HARDENED_MODE, false)) false else prefs.getBoolean(KEY_SAVE_LOGS, false),
             developerModeUnlocked = prefs.getBoolean(KEY_DEV_MODE, false),
             hasCompletedOnboarding = prefs.getBoolean(KEY_HAS_COMPLETED_ONBOARDING, false),
             hasAcknowledgedAccountRisk = prefs.getBoolean(KEY_HAS_ACKNOWLEDGED_ACCOUNT_RISK, false),
@@ -66,7 +66,8 @@ class SettingsRepository(
             unlockedNewYrTheme = prefs.getBoolean(KEY_UNLOCKED_NEWYR, false),
             forcedSeason = prefs.getString(KEY_FORCED_SEASON, "NONE") ?: "NONE",
             autoCheckUpdates = prefs.getBoolean(KEY_AUTO_CHECK_UPDATES, true),
-            deleteAfterBackup = prefs.getBoolean(KEY_DELETE_AFTER_BACKUP, false),
+            deleteAfterBackup = if (prefs.getBoolean(KEY_HARDENED_MODE, false)) false else prefs.getBoolean(KEY_DELETE_AFTER_BACKUP, false),
+            hardenedMode = prefs.getBoolean(KEY_HARDENED_MODE, false),
             enableBlurEffects = prefs.getBoolean(KEY_ENABLE_BLUR_EFFECTS, true),
             autoSyncAlbums = prefs.getBoolean(KEY_AUTO_SYNC_ALBUMS, true),
             hasShownAccountSwipeNudge = prefs.getBoolean(KEY_HAS_SHOWN_ACCOUNT_SWIPE_NUDGE, false),
@@ -116,11 +117,31 @@ class SettingsRepository(
     }
 
     fun updateDeleteAfterBackup(enabled: Boolean) = synchronized(prefsLock) {
+        if (enabled && _settings.value.hardenedMode) return
         val old = _settings.value.deleteAfterBackup
         prefs.edit().putBoolean(KEY_DELETE_AFTER_BACKUP, enabled).apply()
         LumenLogger.d("Storage") { "SharedPreferences write key=$KEY_DELETE_AFTER_BACKUP" }
         LumenLogger.i("Settings") { "deleteAfterBackup changed: old=$old -> new=$enabled" }
         _settings.update { it.copy(deleteAfterBackup = enabled) }
+    }
+
+    fun updateHardenedMode(enabled: Boolean) = synchronized(prefsLock) {
+        val old = _settings.value.hardenedMode
+        val editor = prefs.edit().putBoolean(KEY_HARDENED_MODE, enabled)
+        if (enabled) {
+            editor.putBoolean(KEY_DELETE_AFTER_BACKUP, false)
+            editor.putBoolean(KEY_SAVE_LOGS, false)
+        }
+        editor.apply()
+        com.reiux.lumen.util.HardenedModePolicy.isEnabled = enabled
+        LumenLogger.i("Settings") { "hardenedMode changed: old=$old -> new=$enabled" }
+        _settings.update {
+            if (enabled) {
+                it.copy(hardenedMode = true, deleteAfterBackup = false, saveLogsEnabled = false)
+            } else {
+                it.copy(hardenedMode = false)
+            }
+        }
     }
 
     fun updateEnableBlurEffects(enabled: Boolean) = synchronized(prefsLock) {
@@ -154,6 +175,7 @@ class SettingsRepository(
     }
 
     fun updateSaveLogs(enabled: Boolean) = synchronized(prefsLock) {
+        if (enabled && _settings.value.hardenedMode) return
         val old = _settings.value.saveLogsEnabled
         prefs.edit().putBoolean(KEY_SAVE_LOGS, enabled).apply()
         LumenLogger.d("Storage") { "SharedPreferences write key=$KEY_SAVE_LOGS" }
@@ -1337,6 +1359,7 @@ class SettingsRepository(
         private const val KEY_FORCED_SEASON = "forced_season"
         private const val KEY_AUTO_CHECK_UPDATES = "auto_check_updates"
         private const val KEY_DELETE_AFTER_BACKUP = "delete_after_backup"
+        private const val KEY_HARDENED_MODE = "hardened_mode"
         private const val KEY_ENABLE_BLUR_EFFECTS = "enable_blur_effects"
         private const val KEY_AUTO_SYNC_ALBUMS = "auto_sync_albums"
         private const val KEY_HAS_SHOWN_ACCOUNT_SWIPE_NUDGE = "has_shown_account_swipe_nudge"

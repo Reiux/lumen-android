@@ -22,19 +22,11 @@ fun LumenTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     colorPreset: String = "Dynamic",
     activeSeason: Season = Season.NONE,
+    hardenedMode: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
-    val allPresets = BasePresets + PrismPreset + MatrixPreset + SpookyPreset + XmasPreset + NewYrPreset
-    val selectedPreset = allPresets.find { it.name.equals(colorPreset, ignoreCase = true) } ?: BasePresets[0]
-
-    val colorScheme = when {
-        colorPreset.equals("Dynamic", ignoreCase = true) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        }
-        darkTheme -> selectedPreset.darkScheme
-        else -> selectedPreset.lightScheme
-    }
+    val colorScheme = resolveLumenColorScheme(context, darkTheme, colorPreset, hardenedMode)
 
     val dynamicFont = remember {
         SystemFontProvider.getGoogleSansFamily() ?: FontFamily.Default
@@ -44,7 +36,7 @@ fun LumenTheme(
         SystemFontProvider.getGoogleSansRoundedFamily() ?: dynamicFont
     }
 
-    val isMatrixTheme = colorPreset.equals("Matrix", ignoreCase = true)
+    val isMatrixTheme = !hardenedMode && colorPreset.equals("Matrix", ignoreCase = true)
     val typography = remember(dynamicFont, titleFont, isMatrixTheme) {
         if (isMatrixTheme) {
             createMatrixTypography(bodyFontFamily = dynamicFont)
@@ -70,4 +62,19 @@ fun LumenTheme(
         typography = typography,
         content = content
     )
+}
+
+private fun resolveLumenColorScheme(
+    context: android.content.Context,
+    darkTheme: Boolean,
+    colorPreset: String,
+    hardenedMode: Boolean
+): androidx.compose.material3.ColorScheme {
+    if (hardenedMode) return if (darkTheme) HardenedDark else HardenedLight
+    if (colorPreset.equals("Dynamic", ignoreCase = true) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        return if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+    }
+    val allPresets = BasePresets + PrismPreset + MatrixPreset + SpookyPreset + XmasPreset + NewYrPreset
+    val selectedPreset = allPresets.find { it.name.equals(colorPreset, ignoreCase = true) } ?: BasePresets[0]
+    return if (darkTheme) selectedPreset.darkScheme else selectedPreset.lightScheme
 }

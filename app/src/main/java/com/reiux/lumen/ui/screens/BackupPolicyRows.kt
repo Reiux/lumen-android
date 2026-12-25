@@ -84,6 +84,7 @@ data class BackupPolicyCallbacks(
     val onUpdateSkipMeteredNetworks: (Boolean) -> Unit = {},
     val onUpdateMinBatteryPercent: (Int) -> Unit = {},
     val onUpdateQuietHours: (Boolean, Int, Int) -> Unit = { _, _, _ -> },
+    val onUpdateHardenedMode: (Boolean) -> Unit = {},
     val onOpenFreeUpSpace: () -> Unit = {},
     val onExportConfig: () -> Unit = {},
     val onImportConfig: () -> Unit = {},

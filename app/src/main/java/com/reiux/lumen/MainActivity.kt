@@ -213,6 +213,14 @@ class MainActivity : ComponentActivity() {
             val activeSeason = remember(settings.forcedSeason, verifiedEpochMs) {
                 com.reiux.lumen.util.EasterEggsManager.resolveActiveSeason(settings.forcedSeason)
             }
+
+            LaunchedEffect(settings.hardenedMode) {
+                if (settings.hardenedMode) {
+                    window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+                } else {
+                    window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+                }
+            }
             
             LaunchedEffect(isSecureStorageAvailable) {
                 if (!isSecureStorageAvailable && !viewModel.secureStorageWarningShown) {
@@ -249,11 +257,9 @@ class MainActivity : ComponentActivity() {
                     if (event == Lifecycle.Event.ON_START) {
                         com.reiux.lumen.util.TrustedClock.onAppForegrounded(this@MainActivity)
                         val currentSettings = viewModel.settings.value
-                        if (!viewModel.pendingShowUpdate.value &&
-                            currentSettings.autoCheckUpdates &&
-                            currentSettings.hasCompletedOnboarding &&
-                            viewModel.incomingShareBatch.value == null
-                        ) {
+                        val allowAutoUpdate = !currentSettings.hardenedMode && currentSettings.autoCheckUpdates
+                        val noPendingModal = !viewModel.pendingShowUpdate.value && viewModel.incomingShareBatch.value == null
+                        if (allowAutoUpdate && currentSettings.hasCompletedOnboarding && noPendingModal) {
                             viewModel.checkForForegroundUpdateOnResume(this@MainActivity)
                         }
                     }
@@ -268,11 +274,9 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(settings.hasCompletedOnboarding) {
                 val transitionedToComplete = !wasOnboardingCompleted && settings.hasCompletedOnboarding
                 wasOnboardingCompleted = settings.hasCompletedOnboarding
-                if (transitionedToComplete &&
-                    !viewModel.pendingShowUpdate.value &&
-                    settings.autoCheckUpdates &&
-                    viewModel.incomingShareBatch.value == null
-                ) {
+                val allowAutoUpdate = !settings.hardenedMode && settings.autoCheckUpdates
+                val noPendingModal = !viewModel.pendingShowUpdate.value && viewModel.incomingShareBatch.value == null
+                if (transitionedToComplete && allowAutoUpdate && noPendingModal) {
                     viewModel.checkForForegroundUpdateOnResume(this@MainActivity)
                 }
             }
@@ -320,7 +324,8 @@ class MainActivity : ComponentActivity() {
 
             LumenTheme(
                 colorPreset = settings.colorPreset,
-                activeSeason = activeSeason
+                activeSeason = activeSeason,
+                hardenedMode = settings.hardenedMode
             ) {
                 LumenAppShell(
                     activity = this@MainActivity,
