@@ -748,7 +748,6 @@ private fun DeviceFoldersControls(
     enabledCount: Int,
     totalCount: Int
 ) {
-    // M3E Search bar: full-pill shape, 56dp height, surfaceContainerHigh
     Surface(
         shape = CircleShape,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -1095,7 +1094,7 @@ private fun DeviceFolderCardItem(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Nested corner: outer 20dp - 12dp padding = 8dp
+                // 8dp thumbnail corner inside 24dp card
                 Box(
                     modifier = Modifier
                         .size(56.dp)

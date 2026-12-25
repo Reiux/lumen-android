@@ -8,6 +8,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -62,8 +63,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -75,6 +79,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -197,7 +203,6 @@ fun SettingsScreen(
                 // treat this as a cancel when we didn't just confirm.
                 showAllFilesPermissionDialog = false
                 if (!returningFromAllFilesPermission) {
-                    // User declined or settings failed to launch — leave the destructive flag off.
                     if (pendingDeleteAfterBackup) {
                         Toast.makeText(context, R.string.toast_all_files_permission_denied, Toast.LENGTH_SHORT).show()
                     }
@@ -280,7 +285,8 @@ fun SettingsScreen(
         }
     }
 
-    val activeSeason = remember(settings.forcedSeason) {
+    val verifiedEpochMs by com.reiux.lumen.util.TrustedClock.verifiedEpochMs.collectAsState()
+    val activeSeason = remember(settings.forcedSeason, verifiedEpochMs) {
         com.reiux.lumen.util.EasterEggsManager.resolveActiveSeason(settings.forcedSeason)
     }
 
@@ -301,6 +307,10 @@ fun SettingsScreen(
             activeSeason
         )
     }
+
+    val policyCallbacks = LocalBackupPolicyCallbacks.current
+    val qualityHighlightRequest = policyCallbacks.pendingQualityHighlight
+    val reducedMotion = com.reiux.lumen.ui.components.rememberReducedMotion()
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val foldPosture = LocalFoldPosture.current
@@ -482,6 +492,12 @@ fun SettingsScreen(
                     }
                 },
                 bottomContent = {
+                    LaunchedEffect(qualityHighlightRequest?.nonce) {
+                        if (qualityHighlightRequest != null) {
+                            delay(80L)
+                            if (reducedMotion) listState.scrollToItem(2) else listState.animateScrollToItem(2)
+                        }
+                    }
                     LazyColumn(
                         state = listState,
                         modifier = Modifier
@@ -555,6 +571,19 @@ fun SettingsScreen(
                             )
                         }
 
+                        item {
+                            Text(
+                                text = stringResource(R.string.settings_config_backup_title),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+
+                        item {
+                            ConfigPortabilityGroup()
+                        }
+
                         if (settings.developerModeUnlocked) {
                             item {
                                 Text(
@@ -626,7 +655,6 @@ fun SettingsScreen(
                     .padding(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(if (isTallViewport) 28.dp else 16.dp)
             ) {
-                // Left Pane: Theme Accent Palette & Developer Tools
                 val leftScrollState = rememberScrollState()
                 Column(
                     modifier = Modifier
@@ -719,8 +747,15 @@ fun SettingsScreen(
                     Spacer(modifier = Modifier.height(16.dp))
                 }
 
-                // Right Pane: Network & Concurrency, Storage & Quality, About
                 val rightScrollState = rememberScrollState()
+                var qualitySectionY by remember { mutableIntStateOf(0) }
+                LaunchedEffect(qualityHighlightRequest?.nonce) {
+                    if (qualityHighlightRequest != null) {
+                        delay(80L)
+                        val targetY = (qualitySectionY - 12).coerceAtLeast(0)
+                        if (reducedMotion) rightScrollState.scrollTo(targetY) else rightScrollState.animateScrollTo(targetY)
+                    }
+                }
                 Column(
                     modifier = Modifier
                         .weight(if (isTallViewport) 1f else 0.52f)
@@ -751,7 +786,10 @@ fun SettingsScreen(
                         text = stringResource(R.string.settings_storage_quality_title),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.onGloballyPositioned { coords ->
+                            qualitySectionY = coords.positionInParent().y.toInt()
+                        }
                     )
 
                     StorageAndQualityCard(
@@ -782,6 +820,15 @@ fun SettingsScreen(
                     )
 
                     Text(
+                        text = stringResource(R.string.settings_config_backup_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+
+                    ConfigPortabilityGroup()
+
+                    Text(
                         text = stringResource(R.string.settings_updates_title),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
@@ -809,7 +856,12 @@ fun SettingsScreen(
                 }
             }
         } else {
-            // Single Column Layout
+            LaunchedEffect(qualityHighlightRequest?.nonce) {
+                if (qualityHighlightRequest != null) {
+                    delay(80L)
+                    if (reducedMotion) listState.scrollToItem(5) else listState.animateScrollToItem(5)
+                }
+            }
             LazyColumn(
                 state = listState,
                 modifier = Modifier
@@ -833,7 +885,6 @@ fun SettingsScreen(
                     )
                 }
 
-                // Appearance & Palette Style Presets
                 item {
                     Text(
                         text = stringResource(R.string.settings_theme_palette),
@@ -882,7 +933,6 @@ fun SettingsScreen(
                     }
                 }
 
-                // Network & Threads
                 item {
                     Text(
                         text = stringResource(R.string.settings_network_speed_title),
@@ -905,7 +955,6 @@ fun SettingsScreen(
                     )
                 }
 
-                // Upload Quality & Quota
                 item {
                     Text(
                         text = stringResource(R.string.settings_storage_quality_title),
@@ -926,7 +975,6 @@ fun SettingsScreen(
                     )
                 }
 
-                // Storage Cleanup (Red section)
                 item {
                     Text(
                         text = stringResource(R.string.settings_storage_cleanup_title),
@@ -949,7 +997,19 @@ fun SettingsScreen(
                     )
                 }
 
-                // Developer & Testing Tools (only shown when developer mode is unlocked)
+                item {
+                    Text(
+                        text = stringResource(R.string.settings_config_backup_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+
+                item {
+                    ConfigPortabilityGroup()
+                }
+
                 if (settings.developerModeUnlocked) {
                     item {
                         Text(
@@ -975,7 +1035,6 @@ fun SettingsScreen(
                     }
                 }
 
-                // Updates
                 item {
                     Text(
                         text = stringResource(R.string.settings_updates_title),
@@ -991,7 +1050,6 @@ fun SettingsScreen(
                     )
                 }
 
-                // About
                 item {
                     Text(
                         text = stringResource(R.string.settings_about_title),
@@ -1089,6 +1147,9 @@ fun PalettePresetCard(
         label = "paletteLabelColor"
     )
     val shape = RoundedCornerShape(cornerRadius)
+    val borderStroke = remember(preset.name, borderWidth, borderColor) {
+        com.reiux.lumen.ui.components.presetCardBorderStroke(preset.name, borderWidth, borderColor)
+    }
 
     Surface(
         modifier = modifier
@@ -1100,11 +1161,7 @@ fun PalettePresetCard(
                 indication = LocalIndication.current,
                 onClick = hapticClick
             )
-            .border(
-                width = borderWidth,
-                color = borderColor,
-                shape = shape
-            ),
+            .border(borderStroke, shape),
         shape = shape,
         color = containerColor,
         tonalElevation = if (isSelected) 2.dp else 0.dp
@@ -1113,7 +1170,6 @@ fun PalettePresetCard(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Three overlapping mini swatches
             Row(
                 modifier = Modifier.scale(swatchScale),
                 horizontalArrangement = Arrangement.spacedBy(swatchSpacing)
@@ -1319,24 +1375,62 @@ private fun StorageCleanupGroup(
     deleteAfterBackup: Boolean,
     onCheckedChange: (Boolean) -> Unit
 ) {
+    val policyCallbacks = LocalBackupPolicyCallbacks.current
     Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        SettingSwitchRow(
-            title = stringResource(R.string.pref_delete_after_backup_title),
-            subtitle = stringResource(R.string.pref_delete_after_backup_desc),
-            checked = deleteAfterBackup,
-            onCheckedChange = onCheckedChange,
+        SettingActionRow(
+            title = stringResource(R.string.free_up_space_title),
+            subtitle = stringResource(R.string.free_up_space_desc),
+            actionLabel = stringResource(R.string.free_up_space_action),
             position = GroupPosition.Single,
-            containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.25f),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f))
+            onClick = policyCallbacks.onOpenFreeUpSpace
         )
-        Text(
-            text = stringResource(R.string.settings_delete_after_backup_global_hint),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 4.dp)
+
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            SettingSwitchRow(
+                title = stringResource(R.string.pref_delete_after_backup_title),
+                subtitle = stringResource(R.string.pref_delete_after_backup_desc),
+                checked = deleteAfterBackup,
+                onCheckedChange = onCheckedChange,
+                position = GroupPosition.Single,
+                containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.25f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f))
+            )
+            Text(
+                text = stringResource(R.string.settings_delete_after_backup_global_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 4.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun ConfigPortabilityGroup() {
+    val policyCallbacks = LocalBackupPolicyCallbacks.current
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        SettingActionRow(
+            title = stringResource(R.string.config_export_title),
+            subtitle = stringResource(R.string.config_export_desc),
+            actionLabel = stringResource(R.string.config_export_action),
+            position = GroupPosition.Top,
+            onClick = policyCallbacks.onExportConfig
+        )
+        SettingActionRow(
+            title = stringResource(R.string.config_import_title),
+            subtitle = stringResource(R.string.config_import_desc),
+            actionLabel = stringResource(R.string.config_import_action),
+            position = GroupPosition.Bottom,
+            onClick = policyCallbacks.onImportConfig
         )
     }
 }
@@ -1525,6 +1619,60 @@ private fun AboutEntryCard(
     }
 }
 
+private data class QualityRowStyle(
+    val container: Color,
+    val border: BorderStroke?
+)
+
+@Composable
+private fun animateQualityRowStyle(
+    targetContainer: Color,
+    targetBorder: Color,
+    reducedMotion: Boolean,
+    labelPrefix: String
+): QualityRowStyle {
+    val spec = if (reducedMotion) snap<Color>() else MaterialTheme.motionScheme.defaultEffectsSpec()
+    val container by animateColorAsState(targetContainer, spec, label = "${labelPrefix}Bg")
+    val borderColor by animateColorAsState(targetBorder, spec, label = "${labelPrefix}Border")
+    val border = if (borderColor.alpha > 0.01f) BorderStroke(1.5.dp, borderColor) else null
+    return QualityRowStyle(container, border)
+}
+
+@Composable
+private fun rememberQualityToggleHighlights(): Pair<QualityRowStyle, QualityRowStyle> {
+    val policyCallbacks = LocalBackupPolicyCallbacks.current
+    val highlightRequest = policyCallbacks.pendingQualityHighlight
+    val reducedMotion = com.reiux.lumen.ui.components.rememberReducedMotion()
+    var activeHighlight by remember { mutableStateOf<QualityHighlightTarget?>(null) }
+
+    LaunchedEffect(highlightRequest?.nonce) {
+        val target = highlightRequest?.target ?: return@LaunchedEffect
+        try {
+            if (!reducedMotion) delay(220L)
+            activeHighlight = target
+            delay(1800L)
+        } finally {
+            activeHighlight = null
+            policyCallbacks.onConsumeQualityHighlight()
+        }
+    }
+
+    val scheme = MaterialTheme.colorScheme
+    val rest = scheme.surfaceContainerLow to Color.Transparent
+    val (saverTarget, quotaTarget) = when (activeHighlight) {
+        QualityHighlightTarget.BOTH ->
+            (scheme.secondaryContainer to scheme.primary) to (scheme.secondaryContainer to scheme.primary)
+        QualityHighlightTarget.STORAGE_SAVER ->
+            (scheme.tertiaryContainer to scheme.tertiary) to rest
+        QualityHighlightTarget.USE_QUOTA ->
+            rest to (scheme.errorContainer to scheme.error)
+        null -> rest to rest
+    }
+    val saverStyle = animateQualityRowStyle(saverTarget.first, saverTarget.second, reducedMotion, "saver")
+    val quotaStyle = animateQualityRowStyle(quotaTarget.first, quotaTarget.second, reducedMotion, "quota")
+    return saverStyle to quotaStyle
+}
+
 @Composable
 private fun StorageAndQualityCard(
     settings: BackupSettings,
@@ -1534,6 +1682,8 @@ private fun StorageAndQualityCard(
     onUpdateAutoSyncAlbums: (Boolean) -> Unit,
     onOpenAccountSafety: () -> Unit
 ) {
+    val (saverStyle, quotaStyle) = rememberQualityToggleHighlights()
+
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(3.dp)
@@ -1543,14 +1693,18 @@ private fun StorageAndQualityCard(
             subtitle = if (settings.storageSaverQuality) stringResource(R.string.pref_storage_saver_sub_compressed) else stringResource(R.string.pref_storage_saver_sub_original),
             checked = settings.storageSaverQuality,
             onCheckedChange = onStorageSaverToggle,
-            position = GroupPosition.Top
+            position = GroupPosition.Top,
+            containerColor = saverStyle.container,
+            border = saverStyle.border
         )
         SettingSwitchRow(
             title = stringResource(R.string.pref_use_quota_title),
             subtitle = stringResource(R.string.pref_use_quota_desc),
             checked = settings.useQuota,
             onCheckedChange = onUseQuotaToggle,
-            position = GroupPosition.Middle
+            position = GroupPosition.Middle,
+            containerColor = quotaStyle.container,
+            border = quotaStyle.border
         )
         SettingSwitchRow(
             title = stringResource(R.string.pref_auto_sync_albums_title),
@@ -1594,7 +1748,6 @@ private fun NetworkAndSpeedCard(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(3.dp)
     ) {
-        // 1. Back up new photos and videos
         SettingSwitchRow(
             title = stringResource(R.string.pref_auto_backup_title),
             subtitle = stringResource(R.string.pref_auto_backup_desc),
@@ -1603,7 +1756,6 @@ private fun NetworkAndSpeedCard(
             position = GroupPosition.Top
         )
 
-        // 2. Wi-Fi only
         SettingSwitchRow(
             title = stringResource(R.string.pref_wifi_only_title),
             subtitle = stringResource(R.string.pref_wifi_only_desc),
@@ -1612,7 +1764,6 @@ private fun NetworkAndSpeedCard(
             position = GroupPosition.Middle
         )
 
-        // 3. While charging only
         SettingSwitchRow(
             title = stringResource(R.string.pref_charging_only_title),
             subtitle = stringResource(R.string.pref_charging_only_desc),
@@ -1621,7 +1772,16 @@ private fun NetworkAndSpeedCard(
             position = GroupPosition.Middle
         )
 
-        // 4. Simultaneous Uploads
+        BackupPolicyExtraRows(
+            policy = BackupPolicyUiState(
+                skipMeteredNetworks = settings.skipMeteredNetworks,
+                minBatteryPercent = settings.minBatteryPercent,
+                quietHoursEnabled = settings.quietHoursEnabled,
+                quietHoursStartMinute = settings.quietHoursStartMinute,
+                quietHoursEndMinute = settings.quietHoursEndMinute
+            )
+        )
+
         var sliderThreads by remember(settings.uploadThreads) {
             mutableFloatStateOf(settings.uploadThreads.toFloat())
         }
@@ -1676,7 +1836,6 @@ private fun NetworkAndSpeedCard(
             }
         }
 
-        // 5. Allow Background Activity
         val bgInteractionSource = remember { MutableInteractionSource() }
         val bgGesturePressed by rememberExpressivePressed(bgInteractionSource)
         var bgClickPulse by remember { mutableStateOf(false) }
@@ -1756,7 +1915,6 @@ private fun NetworkAndSpeedCard(
             }
         }
 
-        // 6. Background Guide for Your Phone
         val oemInteractionSource = remember { MutableInteractionSource() }
         val oemGesturePressed by rememberExpressivePressed(oemInteractionSource)
         var oemClickPulse by remember { mutableStateOf(false) }

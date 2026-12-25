@@ -132,7 +132,6 @@ fun DevDiagnosticsDialog(
                 .readTimeout(5, TimeUnit.SECONDS)
                 .build()
 
-            // 1. DNS & Connectivity
             updateTest("dns", TestState.RUNNING, "Resolving hosts...")
             val startDns = System.currentTimeMillis()
             try {
@@ -144,7 +143,6 @@ fun DevDiagnosticsDialog(
                 updateTest("dns", TestState.FAILED, "DNS failure: ${e.message}")
             }
 
-            // 2. SHA-1 Hasher Engine Benchmark
             updateTest("hasher", TestState.RUNNING, "Generating 1MB sample and hashing...")
             val startHash = System.currentTimeMillis()
             try {
@@ -160,7 +158,6 @@ fun DevDiagnosticsDialog(
                 updateTest("hasher", TestState.FAILED, "Hasher error: ${e.message}")
             }
 
-            // 3. Google Auth Endpoint
             updateTest("auth", TestState.RUNNING, "Pinging android.clients.google.com...")
             val startAuth = System.currentTimeMillis()
             try {
@@ -176,12 +173,11 @@ fun DevDiagnosticsDialog(
                 updateTest("auth", TestState.FAILED, "Cannot reach auth server: ${e.message}")
             }
 
-            // 4. Scotty Upload API
             updateTest("scotty", TestState.RUNNING, "Contacting Scotty upload gateway...")
             val startScotty = System.currentTimeMillis()
             try {
                 val request = Request.Builder()
-                    .url("https://photos.google.com/_/upload/uploadmedia/interactive")
+                    .url(com.reiux.lumen.data.network.GooglePhotosClient.INTERACTIVE_UPLOAD_ENDPOINT)
                     .head()
                     .build()
                 client.newCall(request).execute().use { response ->
@@ -192,7 +188,6 @@ fun DevDiagnosticsDialog(
                 updateTest("scotty", TestState.FAILED, "Scotty endpoint unreachable: ${e.message}")
             }
 
-            // 5. Local Gallery Scan
             updateTest("storage", TestState.RUNNING, "Scanning standard camera paths...")
             try {
                 when (context.mediaPermissionState()) {
@@ -220,7 +215,6 @@ fun DevDiagnosticsDialog(
                 updateTest("storage", TestState.FAILED, "Storage error: ${e.message}")
             }
 
-            // 6. Network & Battery Policy
             updateTest("power_net", TestState.RUNNING, "Evaluating system power & connectivity...")
             try {
                 val isWifi = com.reiux.lumen.util.DeviceConditions.isWifiConnected(context)
@@ -233,7 +227,6 @@ fun DevDiagnosticsDialog(
                 updateTest("power_net", TestState.FAILED, "Policy check error: ${e.message}")
             }
 
-            // 7. Account Token Status
             updateTest("account", TestState.RUNNING, "Checking active account...")
             if (selectedAccount != null) {
                 val hasOauth = selectedAccount.credentialString.isNotEmpty()
@@ -297,14 +290,12 @@ fun DevDiagnosticsDialog(
         },
         text = {
             if (isWideLayout) {
-                // Adaptive 2-Column Split Landscape / Tablet Layout
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    // Left Column: Action Controls
                     Column(
                         modifier = Modifier
                             .weight(0.44f)
@@ -360,7 +351,6 @@ fun DevDiagnosticsDialog(
                         }
                     }
 
-                    // Right Column: Scrollable Test Results List
                     Column(modifier = Modifier.weight(0.56f)) {
                         Text(
                             text = "System Suite (${testResults.size})",
@@ -382,7 +372,6 @@ fun DevDiagnosticsDialog(
                     }
                 }
             } else {
-                // Portrait Single Column Layout
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()

@@ -26,10 +26,7 @@ import java.util.Locale
 import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.atomic.AtomicInteger
 
-/**
- * Single-line modifier helper to log interaction events (taps, presses, long presses)
- * Example: Modifier.logInteractions("BackupButton")
- */
+/** Pointer modifier logging tap, press, and long-press events. */
 fun Modifier.logInteractions(
     componentName: String,
     tag: String = "Interaction"
@@ -52,9 +49,7 @@ fun Modifier.logInteractions(
     )
 }
 
-/**
- * Tracks InteractionSource state changes (press, focus, hover, drag) as discrete state transitions.
- */
+/** Logs InteractionSource press/focus/hover/drag transitions. */
 @Composable
 fun LogInteractionSource(componentName: String, interactionSource: InteractionSource) {
     LaunchedEffect(interactionSource, componentName) {
@@ -75,10 +70,7 @@ fun LogInteractionSource(componentName: String, interactionSource: InteractionSo
     }
 }
 
-/**
- * Recomposition tracker reported every 2 seconds only if > 0.
- * Flags recomposition counts > 30 in 2s as WARN (likely an unintentional loop / recomposition bug).
- */
+/** Logs recompositions every 2s when > 0; WARNs above 30/2s. */
 @Composable
 fun TrackRecompositions(screenOrComponentName: String) {
     val count = remember { AtomicInteger(0) }
@@ -103,9 +95,6 @@ fun TrackRecompositions(screenOrComponentName: String) {
     }
 }
 
-/**
- * Logs screen enter and exit lifecycle events.
- */
 @Composable
 fun LogScreenLifecycle(screenName: String, args: String = "") {
     DisposableEffect(screenName) {
@@ -116,12 +105,7 @@ fun LogScreenLifecycle(screenName: String, args: String = "") {
     }
 }
 
-/**
- * Rolling Choreographer performance frame monitor.
- * When activeAnimations has items, tracks frame times over a 1-second window:
- * Logs: frames, janky frames (> 16ms), worst frame ms.
- * Logs a WARN if any frame takes > 32ms.
- */
+/** Logs Choreographer frame stats every 1s while animations run (janky > 16.6ms, WARN > 32ms). */
 object FrameRatePerfMonitor {
     private val activeAnimations = CopyOnWriteArraySet<String>()
     private var isRunning = false
@@ -198,10 +182,7 @@ object FrameRatePerfMonitor {
     }
 }
 
-/**
- * UI State Snapshot generator
- * Captures current UI tree / state hierarchy into a structured, human-readable format under 300 lines.
- */
+/** Formats a summary of caller-provided UI/window/queue state for diagnostic logs. */
 object UiSnapshotDumper {
     private var lastSnapshotString: String = "No snapshot taken yet."
 

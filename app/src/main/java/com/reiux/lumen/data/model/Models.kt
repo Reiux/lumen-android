@@ -15,6 +15,12 @@ enum class AlbumTargetMode {
     CUSTOM_NAME
 }
 
+enum class FolderMediaFilter {
+    ALL,
+    PHOTOS_ONLY,
+    VIDEOS_ONLY
+}
+
 data class BackupFolder(
     val path: String,
     val displayName: String,
@@ -25,13 +31,36 @@ data class BackupFolder(
     val customAlbumNickname: String? = null,
     val accountEmail: String? = null,
     val isMissingAlbum: Boolean = false,
-    val deleteAfterBackup: Boolean = false
+    val deleteAfterBackup: Boolean = false,
+    val mediaFilter: FolderMediaFilter = FolderMediaFilter.ALL,
+    val maxFileSizeMb: Int = 0
+)
+
+@androidx.compose.runtime.Immutable
+data class ActiveAlbumOverride(
+    val albumTitle: String,
+    val expiresAtEpochMs: Long,
+    val accountEmail: String? = null
+) {
+    fun isActive(nowEpochMs: Long = System.currentTimeMillis()): Boolean =
+        albumTitle.isNotBlank() && nowEpochMs < expiresAtEpochMs
+}
+
+@androidx.compose.runtime.Immutable
+data class TripAlbumSheetState(
+    val currentOverride: ActiveAlbumOverride?,
+    val accountEmail: String?
 )
 
 data class BackupSettings(
     val autoBackupEnabled: Boolean = true,
     val wifiOnly: Boolean = true,
+    val skipMeteredNetworks: Boolean = false,
     val chargingOnly: Boolean = false,
+    val minBatteryPercent: Int = 0,
+    val quietHoursEnabled: Boolean = false,
+    val quietHoursStartMinute: Int = 23 * 60,
+    val quietHoursEndMinute: Int = 6 * 60,
     val storageSaverQuality: Boolean = false,
     val useQuota: Boolean = false,
     val uploadThreads: Int = 2,
@@ -52,6 +81,7 @@ data class BackupSettings(
     val enableBlurEffects: Boolean = true,
     val autoSyncAlbums: Boolean = true,
     val hasShownAccountSwipeNudge: Boolean = false,
+    val activeAlbumOverride: ActiveAlbumOverride? = null,
     val folders: List<BackupFolder> = listOf(
         BackupFolder("/sdcard/DCIM/Camera", "Camera Roll", true),
         BackupFolder("/sdcard/Pictures/Screenshots", "Screenshots", false),
@@ -90,7 +120,8 @@ data class UploadItem(
     // settings even when its items are processed by a queue started for another account.
     val storageSaver: Boolean = false,
     val useQuota: Boolean = false,
-    val allowDeleteAfterBackup: Boolean = false
+    val allowDeleteAfterBackup: Boolean = false,
+    val isManualTrigger: Boolean = false
 )
 
 enum class AuthFailureKind {

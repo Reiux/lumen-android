@@ -513,7 +513,7 @@ class FolderWatcherManager(
             }
         }
 
-        /** True if a MediaStore item is still being written and should hold the watermark back. */
+        /** True if a MediaStore item is still writing and should hold the watermark. */
         internal fun shouldHoldWatermark(fileReady: Boolean, dateAddedSec: Long, nowSec: Long): Boolean {
             return !fileReady && (nowSec - dateAddedSec) < NOT_READY_GRACE_SEC
         }

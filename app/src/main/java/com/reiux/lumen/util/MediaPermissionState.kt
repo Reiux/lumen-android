@@ -29,9 +29,7 @@ enum class MediaPermissionState {
     val isPartialOnly: Boolean get() = this == PartialOnly
 
     companion object {
-        /**
-         * Pure classification helper for media read permission state across Android API levels.
-         */
+        /** Pure API-level media permission classifier. */
         fun classify(
             sdkInt: Int,
             hasAllFiles: Boolean,
@@ -60,9 +58,6 @@ enum class MediaPermissionState {
     }
 }
 
-/**
- * Evaluates the current [MediaPermissionState] for this [Context].
- */
 fun Context.mediaPermissionState(): MediaPermissionState {
     val hasAllFiles = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
         Environment.isExternalStorageManager()
@@ -89,9 +84,7 @@ fun Context.mediaPermissionState(): MediaPermissionState {
     )
 }
 
-/**
- * Returns the runtime media-read permissions to request for [sdkInt].
- */
+/** Runtime media-read permissions to request for [sdkInt]. */
 @SuppressLint("InlinedApi")
 fun mediaReadPermissionsForSdk(sdkInt: Int = Build.VERSION.SDK_INT): Array<String> = when {
     sdkInt >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> arrayOf(
@@ -106,9 +99,6 @@ fun mediaReadPermissionsForSdk(sdkInt: Int = Build.VERSION.SDK_INT): Array<Strin
     else -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
 }
 
-/**
- * Opens Android's App Info / Permissions settings page for Lumen.
- */
 fun Context.openAppPermissionsSettings(): Boolean {
     return try {
         val intent = Intent(
@@ -124,10 +114,7 @@ fun Context.openAppPermissionsSettings(): Boolean {
     }
 }
 
-/**
- * Opens Android's All Files Access settings page for Lumen (API 30+), falling back to the
- * general All Files Access list if the app-specific action is unavailable.
- */
+/** Opens app-specific All Files Access settings (API 30+), falling back to the global list. */
 fun Context.openAllFilesAccessSettings(): Boolean {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false
     return try {

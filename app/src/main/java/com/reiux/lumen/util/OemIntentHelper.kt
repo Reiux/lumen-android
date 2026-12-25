@@ -97,7 +97,6 @@ object OemIntentHelper {
             } catch (_: Exception) {}
         }
 
-        // Fallback to Application Details Settings
         return try {
             val appDetailsIntent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
                 data = Uri.parse("package:${context.packageName}")

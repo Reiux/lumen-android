@@ -1,6 +1,9 @@
 package com.reiux.lumen.ui.components
 
 import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.net.Uri
@@ -54,6 +57,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -85,6 +89,7 @@ fun GoogleSignInWebViewDialog(
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     val destroyedViews = remember { Collections.newSetFromMap(IdentityHashMap<WebView, Boolean>()) }
     val currentOnTokenCaptured by rememberUpdatedState(onTokenCaptured)
+    val hostActivity = LocalContext.current.findActivity()
 
     fun clearSessionStorage() {
         try {
@@ -126,6 +131,9 @@ fun GoogleSignInWebViewDialog(
             isDisposed = true
             cleanupWebView(webViewRef)
             webViewRef = null
+            if (hostActivity?.isChangingConfigurations != true) {
+                clearSessionStorage()
+            }
         }
     }
 
@@ -206,7 +214,6 @@ fun GoogleSignInWebViewDialog(
                                 .weight(1f)
                                 .padding(horizontal = 12.dp, vertical = 8.dp)
                         ) {
-                            // Bordered M3E Container for WebView
                             Surface(
                                 modifier = Modifier
                                     .fillMaxSize()
@@ -271,10 +278,7 @@ fun GoogleSignInWebViewDialog(
                                                     request: WebResourceRequest?
                                                 ): Boolean {
                                                     val uri = request?.url ?: return true
-                                                    val host = uri.host?.lowercase(Locale.ROOT) ?: ""
-                                                    val scheme = uri.scheme?.lowercase(Locale.ROOT) ?: ""
-                                                    val isGoogle = host == "google.com" || host.endsWith(".google.com")
-                                                    if (scheme != "https" || !isGoogle) {
+                                                    if (!isAllowedGoogleSignInNavigationUri(uri)) {
                                                         return true // Block navigation outside Google auth
                                                     }
                                                     if (request.isForMainFrame) {
@@ -287,21 +291,16 @@ fun GoogleSignInWebViewDialog(
                                                     if (captured || isDisposed) return
 
                                                     // Check URL parameters first (strictly from accounts.google.com)
-                                                    if (currentUrl != null && (currentUrl.contains("oauth_token=") || currentUrl.contains("Token="))) {
-                                                        val parsedUri = try { Uri.parse(currentUrl) } catch (_: Exception) { null }
-                                                        val parsedHost = parsedUri?.host?.lowercase(Locale.ROOT)
-                                                        if (parsedUri?.scheme.equals("https", ignoreCase = true) && parsedHost == "accounts.google.com") {
-                                                            val queryToken = extractFromUrl(currentUrl)
-                                                            if (!queryToken.isNullOrEmpty()) {
-                                                                captured = true
-                                                                clearSessionStorage()
-                                                                currentOnTokenCaptured(queryToken)
-                                                                return
-                                                            }
+                                                    if (isTrustedAccountsTokenUrl(currentUrl)) {
+                                                        val queryToken = extractFromUrl(currentUrl!!)
+                                                        if (!queryToken.isNullOrEmpty()) {
+                                                            captured = true
+                                                            clearSessionStorage()
+                                                            currentOnTokenCaptured(queryToken)
+                                                            return
                                                         }
                                                     }
 
-                                                    // Check CookieManager on account setup completion
                                                     val cookieString = cookieManager.getCookie("https://accounts.google.com") ?: ""
                                                     val token = extractOAuthTokenFromCookies(cookieString)
                                                     if (!token.isNullOrEmpty()) {
@@ -502,9 +501,63 @@ fun extractOAuthTokenFromCookies(cookieString: String): String? {
     return null
 }
 
+private val ALLOWED_GOOGLE_AUTH_HOSTS = setOf(
+    "accounts.google.com",
+    "accounts.youtube.com",
+    "myaccount.google.com",
+    "gds.google.com",
+    "consent.google.com",
+    "policies.google.com",
+    "support.google.com",
+    "families.google.com",
+    "signin.google.com",
+    "challenge.google.com"
+)
+private val REGIONAL_ACCOUNTS_HOST_REGEX =
+    Regex("^accounts\\.google\\.(?:[a-z]{2}|co\\.[a-z]{2}|com\\.[a-z]{2})$")
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
+internal fun isAllowedGoogleSignInNavigationUri(uri: Uri): Boolean {
+    val raw = uri.toString()
+    if (raw.contains('\\')) return false
+    val scheme = uri.scheme?.lowercase(Locale.ROOT) ?: return false
+    val host = uri.host?.lowercase(Locale.ROOT) ?: return false
+    val validPort = uri.port == -1 || uri.port == 443
+    val allowedHost = host in ALLOWED_GOOGLE_AUTH_HOSTS || REGIONAL_ACCOUNTS_HOST_REGEX.matches(host)
+    return scheme == "https" && uri.userInfo.isNullOrEmpty() && validPort && allowedHost
+}
+
+private fun isTrustedAccountsTokenUrl(currentUrl: String?): Boolean {
+    if (currentUrl == null || currentUrl.contains('\\')) return false
+    if (!currentUrl.contains("oauth_token=") && !currentUrl.contains("Token=")) return false
+    val parsedUri = try { Uri.parse(currentUrl) } catch (_: Exception) { null } ?: return false
+    val isHttpsAccounts = parsedUri.scheme.equals("https", ignoreCase = true) &&
+        parsedUri.host.equals("accounts.google.com", ignoreCase = true)
+    val validPort = parsedUri.port == -1 || parsedUri.port == 443
+    return isHttpsAccounts && parsedUri.userInfo.isNullOrEmpty() && validPort
+}
+
 fun extractFromUrl(url: String): String? {
-    val regex = Regex("[?&#](?:oauth_token|Token)=([^&#]+)")
-    val match = regex.find(url)
-    val raw = match?.groupValues?.get(1) ?: return null
-    return decodePercentEncodedToken(raw).takeIf { it.isNotEmpty() }
+    val query = url.substringAfter('?', "").substringBefore('#')
+    val fragment = url.substringAfter('#', "")
+    return extractTokenFromParamSection(query) ?: extractTokenFromParamSection(fragment)
+}
+
+private fun extractTokenFromParamSection(section: String): String? {
+    if (section.isEmpty()) return null
+    for (pair in section.split('&')) {
+        val eq = pair.indexOf('=')
+        if (eq <= 0) continue
+        val key = pair.substring(0, eq)
+        if (key == "oauth_token" || key == "Token") {
+            val decoded = decodePercentEncodedToken(pair.substring(eq + 1))
+            if (decoded.isNotEmpty()) return decoded
+        }
+    }
+    return null
 }

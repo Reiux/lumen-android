@@ -1,8 +1,6 @@
 package com.reiux.lumen.ui.components
 
-import android.provider.Settings
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -13,10 +11,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.withTransform
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.luminance
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -25,7 +25,7 @@ import kotlin.random.Random
 private class BatState(
     var xFraction: Float,
     var baseYFraction: Float,
-    var direction: Float, // +1f = left->right, -1f = right->left
+    var direction: Float, // +1f = L->R, -1f = R->L
     var speedPerSecond: Float,
     var wingspanDp: Float,
     var swoopAmplitudeDp: Float,
@@ -44,18 +44,18 @@ private fun spawnBat(random: Random, initialCooldown: Float, startOnScreen: Bool
         direction > 0f -> -0.14f
         else -> 1.14f
     }
-    // Depth-varied size and speed (smaller distant bats vs closer bats)
+    // Scale controls both size and speed for parallax depth
     val scale = random.nextFloat() * 0.55f + 0.65f // 0.65..1.20
     return BatState(
         xFraction = startX,
-        baseYFraction = random.nextFloat() * 0.34f + 0.09f, // upper/mid screen band
+        baseYFraction = random.nextFloat() * 0.34f + 0.09f, // upper/mid band
         direction = direction,
         speedPerSecond = (random.nextFloat() * 0.08f + 0.12f) * scale,
         wingspanDp = 22f * scale,
         swoopAmplitudeDp = (random.nextFloat() * 14f + 12f) * scale,
         swoopFreq = random.nextFloat() * 1.4f + 1.6f,
         swoopPhase = random.nextFloat() * (2f * PI.toFloat()),
-        flapFreq = random.nextFloat() * 4.0f + 11.5f, // smooth natural wingbeat (~2 flaps/sec)
+        flapFreq = random.nextFloat() * 4.0f + 11.5f, // ~2 flaps/sec
         flapPhase = random.nextFloat() * (2f * PI.toFloat()),
         alpha = (0.48f + 0.30f * ((scale - 0.65f) / 0.55f)).coerceIn(0.45f, 0.80f),
         cooldownSeconds = initialCooldown
@@ -67,28 +67,16 @@ fun FlyingBatOverlay(
     modifier: Modifier = Modifier,
     enabled: Boolean = true
 ) {
-    if (!enabled) return
+    if (!enabled || rememberReducedMotion()) return
 
-    val context = LocalContext.current
-    val reducedMotion = remember(context) {
-        try {
-            Settings.Global.getFloat(
-                context.contentResolver,
-                Settings.Global.ANIMATOR_DURATION_SCALE,
-                1f
-            ) == 0f
-        } catch (_: Exception) {
-            false
-        }
-    }
-    if (reducedMotion) return
-
-    val isDark = isSystemInDarkTheme()
-    // Visible on both dark spooky themes and light themes without overwhelming content
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val moonGlowColor = MaterialTheme.colorScheme.secondary
+    // Moonlit lavender-violet silhouette on dark plum surfaces, deep plum on light surfaces
     val batBaseColor = if (isDark) {
-        MaterialTheme.colorScheme.primary.copy(alpha = 1f)
+        MaterialTheme.colorScheme.secondary
     } else {
-        Color(0xFF2B1838)
+        MaterialTheme.colorScheme.onSecondaryContainer
     }
 
     val random = remember { Random(System.nanoTime()) }
@@ -105,44 +93,46 @@ fun FlyingBatOverlay(
     var frameTick by remember { mutableLongStateOf(0L) }
     val elapsedHolder = remember { FloatArray(1) }
 
-    LaunchedEffect(enabled) {
-        var lastNanos = 0L
-        while (true) {
-            withFrameNanos { nowNanos ->
-                if (lastNanos != 0L) {
-                    val dt = ((nowNanos - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
-                    elapsedHolder[0] += dt
-                    for (bat in bats) {
-                        if (bat.cooldownSeconds > 0f) {
-                            bat.cooldownSeconds = (bat.cooldownSeconds - dt).coerceAtLeast(0f)
-                            continue
+    LaunchedEffect(enabled, lifecycleOwner) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            var lastNanos = 0L
+            while (true) {
+                withFrameNanos { nowNanos ->
+                    if (lastNanos != 0L) {
+                        val dt = ((nowNanos - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
+                        elapsedHolder[0] += dt
+                        for (bat in bats) {
+                            if (bat.cooldownSeconds > 0f) {
+                                bat.cooldownSeconds = (bat.cooldownSeconds - dt).coerceAtLeast(0f)
+                                continue
+                            }
+                            bat.xFraction += bat.direction * bat.speedPerSecond * dt
+                            val exitedRight = bat.direction > 0f && bat.xFraction > 1.16f
+                            val exitedLeft = bat.direction < 0f && bat.xFraction < -0.16f
+                            if (exitedRight || exitedLeft) {
+                                val next = spawnBat(
+                                    random = random,
+                                    initialCooldown = random.nextFloat() * 3.5f + 0.8f,
+                                    startOnScreen = false
+                                )
+                                bat.xFraction = next.xFraction
+                                bat.baseYFraction = next.baseYFraction
+                                bat.direction = next.direction
+                                bat.speedPerSecond = next.speedPerSecond
+                                bat.wingspanDp = next.wingspanDp
+                                bat.swoopAmplitudeDp = next.swoopAmplitudeDp
+                                bat.swoopFreq = next.swoopFreq
+                                bat.swoopPhase = next.swoopPhase
+                                bat.flapFreq = next.flapFreq
+                                bat.flapPhase = next.flapPhase
+                                bat.alpha = next.alpha
+                                bat.cooldownSeconds = next.cooldownSeconds
+                            }
                         }
-                        bat.xFraction += bat.direction * bat.speedPerSecond * dt
-                        val exitedRight = bat.direction > 0f && bat.xFraction > 1.16f
-                        val exitedLeft = bat.direction < 0f && bat.xFraction < -0.16f
-                        if (exitedRight || exitedLeft) {
-                            val next = spawnBat(
-                                random = random,
-                                initialCooldown = random.nextFloat() * 3.5f + 0.8f,
-                                startOnScreen = false
-                            )
-                            bat.xFraction = next.xFraction
-                            bat.baseYFraction = next.baseYFraction
-                            bat.direction = next.direction
-                            bat.speedPerSecond = next.speedPerSecond
-                            bat.wingspanDp = next.wingspanDp
-                            bat.swoopAmplitudeDp = next.swoopAmplitudeDp
-                            bat.swoopFreq = next.swoopFreq
-                            bat.swoopPhase = next.swoopPhase
-                            bat.flapFreq = next.flapFreq
-                            bat.flapPhase = next.flapPhase
-                            bat.alpha = next.alpha
-                            bat.cooldownSeconds = next.cooldownSeconds
-                        }
+                        frameTick = nowNanos
                     }
-                    frameTick = nowNanos
+                    lastNanos = nowNanos
                 }
-                lastNanos = nowNanos
             }
         }
     }
@@ -155,6 +145,19 @@ fun FlyingBatOverlay(
         val h = size.height
         if (w <= 0f || h <= 0f) return@Canvas
 
+        if (isDark) {
+            drawRect(
+                brush = androidx.compose.ui.graphics.Brush.radialGradient(
+                    colors = listOf(
+                        moonGlowColor.copy(alpha = 0.09f),
+                        androidx.compose.ui.graphics.Color.Transparent
+                    ),
+                    center = androidx.compose.ui.geometry.Offset(w * 0.5f, 0f),
+                    radius = maxOf(w, h) * 0.55f
+                )
+            )
+        }
+
         val t = elapsedHolder[0]
         for (bat in bats) {
             if (bat.cooldownSeconds > 0f) continue
@@ -164,9 +167,8 @@ fun FlyingBatOverlay(
             val swoopAngle = t * bat.swoopFreq + bat.swoopPhase
             val cy = (bat.baseYFraction * h) + sin(swoopAngle) * swoopAmpPx
 
-            // Subtle bank tilt following the vertical derivative of the swoop curve
+            // Bank tilt tracks vertical swoop slope
             val tiltDeg = (cos(swoopAngle) * 10f) * bat.direction
-            // Smooth sinusoidal wingbeat instead of sharp linear bounce
             val flap = sin(t * bat.flapFreq + bat.flapPhase)
 
             val halfSpan = (bat.wingspanDp * density) * 0.5f
@@ -175,7 +177,7 @@ fun FlyingBatOverlay(
             val wingLift = flap * halfSpan * 0.42f
             val midLift = flap * halfSpan * 0.20f
 
-            // Gentle edge fade as bat enters/exits screen bounds
+            // Fade near horizontal edges
             val edgeFade = when {
                 bat.xFraction < 0.04f -> ((bat.xFraction + 0.14f) / 0.18f).coerceIn(0f, 1f)
                 bat.xFraction > 0.96f -> ((1.14f - bat.xFraction) / 0.18f).coerceIn(0f, 1f)
@@ -189,18 +191,14 @@ fun FlyingBatOverlay(
                 rotate(degrees = tiltDeg, pivot = androidx.compose.ui.geometry.Offset.Zero)
             }) {
                 batPath.reset()
-                // Head & ears (centered around origin)
                 batPath.moveTo(0f, -bodyH * 0.55f)
-                // Right ear
                 batPath.lineTo(bodyW * 0.55f, -bodyH * 1.05f)
                 batPath.lineTo(bodyW * 0.85f, -bodyH * 0.35f)
-                // Right wing leading edge
                 batPath.cubicTo(
                     halfSpan * 0.40f, -halfSpan * 0.32f + midLift,
                     halfSpan * 0.78f, -halfSpan * 0.22f + wingLift,
                     halfSpan, wingLift * 0.95f
                 )
-                // Right wing scalloped trailing edge
                 batPath.cubicTo(
                     halfSpan * 0.74f, halfSpan * 0.16f + midLift * 0.5f,
                     halfSpan * 0.56f, halfSpan * 0.06f + midLift * 0.3f,
@@ -211,7 +209,6 @@ fun FlyingBatOverlay(
                     bodyW * 1.1f, bodyH * 0.45f,
                     0f, bodyH * 0.75f
                 )
-                // Left wing scalloped trailing edge (mirror)
                 batPath.cubicTo(
                     -bodyW * 1.1f, bodyH * 0.45f,
                     -halfSpan * 0.30f, halfSpan * 0.10f,
@@ -222,13 +219,11 @@ fun FlyingBatOverlay(
                     -halfSpan * 0.74f, halfSpan * 0.16f + midLift * 0.5f,
                     -halfSpan, wingLift * 0.95f
                 )
-                // Left wing leading edge
                 batPath.cubicTo(
                     -halfSpan * 0.78f, -halfSpan * 0.22f + wingLift,
                     -halfSpan * 0.40f, -halfSpan * 0.32f + midLift,
                     -bodyW * 0.85f, -bodyH * 0.35f
                 )
-                // Left ear
                 batPath.lineTo(-bodyW * 0.55f, -bodyH * 1.05f)
                 batPath.close()
 

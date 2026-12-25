@@ -146,7 +146,6 @@ fun AddAlbumBottomSheet(
                 color = MaterialTheme.colorScheme.onSurface
             )
 
-            // M3E Connected Toggle Button Group
             val segmentHaptic = LocalHapticFeedback.current
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -186,7 +185,6 @@ fun AddAlbumBottomSheet(
                 }
             }
 
-            // AccountPickerRow under title (hidden for one account)
             if (accounts.size > 1) {
                 AccountPickerRow(
                     accounts = accounts,

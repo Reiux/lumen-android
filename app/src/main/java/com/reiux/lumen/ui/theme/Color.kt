@@ -6,7 +6,6 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.graphics.Color
 import com.reiux.lumen.util.Season
 
-// Ocean Blue Preset
 val OceanBlueLight = lightColorScheme(
     primary = Color(0xFF006495),
     onPrimary = Color(0xFFFFFFFF),
@@ -47,7 +46,6 @@ val OceanBlueDark = darkColorScheme(
     surfaceContainerHighest = Color(0xFF323539)
 )
 
-// Emerald Green Preset
 val EmeraldGreenLight = lightColorScheme(
     primary = Color(0xFF006C4C),
     onPrimary = Color(0xFFFFFFFF),
@@ -88,7 +86,6 @@ val EmeraldGreenDark = darkColorScheme(
     surfaceContainerHighest = Color(0xFF303733)
 )
 
-// Sunset Coral Preset
 val SunsetCoralLight = lightColorScheme(
     primary = Color(0xFF904A46),
     onPrimary = Color(0xFFFFFFFF),
@@ -129,7 +126,6 @@ val SunsetCoralDark = darkColorScheme(
     surfaceContainerHighest = Color(0xFF3B3332)
 )
 
-// Royal Purple Preset
 val RoyalPurpleLight = lightColorScheme(
     primary = Color(0xFF6750A4),
     onPrimary = Color(0xFFFFFFFF),
@@ -170,66 +166,70 @@ val RoyalPurpleDark = darkColorScheme(
     surfaceContainerHighest = Color(0xFF36343B)
 )
 
-// Secret Easter Egg Preset: Prism
 val PrismLight = lightColorScheme(
-    primary = Color(0xFF6366F1),
+    primary = Color(0xFFD62B70),
     onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFFE0E7FF),
-    onPrimaryContainer = Color(0xFF1E1B4B),
-    secondary = Color(0xFF0284C7),
+    primaryContainer = Color(0xFFFFD8E6),
+    onPrimaryContainer = Color(0xFF3E001D),
+    secondary = Color(0xFF00839B),
     onSecondary = Color(0xFFFFFFFF),
-    secondaryContainer = Color(0xFFE0F2FE),
-    onSecondaryContainer = Color(0xFF075985),
-    tertiary = Color(0xFF8B5CF6),
+    secondaryContainer = Color(0xFFC5F4FF),
+    onSecondaryContainer = Color(0xFF002027),
+    tertiary = Color(0xFFD97706),
     onTertiary = Color(0xFFFFFFFF),
-    tertiaryContainer = Color(0xFFEDE9FE),
-    onTertiaryContainer = Color(0xFF4C1D95),
+    tertiaryContainer = Color(0xFFFFECC2),
+    onTertiaryContainer = Color(0xFF381E00),
+    background = Color(0xFFFBFAFE),
+    surface = Color(0xFFFBFAFE),
     surfaceContainerLowest = Color(0xFFFFFFFF),
-    surfaceContainerLow = Color(0xFFF5F3FF),
-    surfaceContainer = Color(0xFFEDE9FE),
-    surfaceContainerHigh = Color(0xFFE0E7FF),
-    surfaceContainerHighest = Color(0xFFDDD6FE)
+    surfaceContainerLow = Color(0xFFF4F3FA),
+    surfaceContainer = Color(0xFFEEEBF6),
+    surfaceContainerHigh = Color(0xFFE7E4F2),
+    surfaceContainerHighest = Color(0xFFDFDCF0)
 )
 
 val PrismDark = darkColorScheme(
-    primary = Color(0xFF818CF8),
-    onPrimary = Color(0xFF1E1B4B),
-    primaryContainer = Color(0xFF312E81),
-    onPrimaryContainer = Color(0xFFE0E7FF),
-    secondary = Color(0xFF38BDF8),
-    onSecondary = Color(0xFF075985),
-    secondaryContainer = Color(0xFF0369A1),
-    onSecondaryContainer = Color(0xFFE0F2FE),
-    tertiary = Color(0xFFA78BFA),
-    onTertiary = Color(0xFF4C1D95),
-    tertiaryContainer = Color(0xFF5B21B6),
-    onTertiaryContainer = Color(0xFFEDE9FE),
-    surfaceContainerLowest = Color(0xFF0F0E17),
-    surfaceContainerLow = Color(0xFF181625),
-    surfaceContainer = Color(0xFF1E1B2E),
-    surfaceContainerHigh = Color(0xFF28243D),
-    surfaceContainerHighest = Color(0xFF332E4E)
+    primary = Color(0xFFFF7EB6),
+    onPrimary = Color(0xFF56002A),
+    primaryContainer = Color(0xFF7B1445),
+    onPrimaryContainer = Color(0xFFFFD8E6),
+    secondary = Color(0xFF5CE1E6),
+    onSecondary = Color(0xFF00363D),
+    secondaryContainer = Color(0xFF004F5A),
+    onSecondaryContainer = Color(0xFFC5F4FF),
+    tertiary = Color(0xFFFFC857),
+    onTertiary = Color(0xFF422700),
+    tertiaryContainer = Color(0xFF5F3A00),
+    onTertiaryContainer = Color(0xFFFFECC2),
+    background = Color(0xFF0D0E14),
+    surface = Color(0xFF0D0E14),
+    surfaceContainerLowest = Color(0xFF08090D),
+    surfaceContainerLow = Color(0xFF14161F),
+    surfaceContainer = Color(0xFF1B1E2A),
+    surfaceContainerHigh = Color(0xFF242838),
+    surfaceContainerHighest = Color(0xFF2E3347)
 )
 
-// Secret Easter Egg Preset: Matrix
 val MatrixLight = lightColorScheme(
-    primary = Color(0xFF008A38),
+    primary = Color(0xFF006B2E),
     onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFF83FFB3),
-    onPrimaryContainer = Color(0xFF00210A),
-    secondary = Color(0xFF1B6C3F),
+    primaryContainer = Color(0xFFA7F3C0),
+    onPrimaryContainer = Color(0xFF00210B),
+    secondary = Color(0xFF1E5E3A),
     onSecondary = Color(0xFFFFFFFF),
-    secondaryContainer = Color(0xFFA8F5C4),
-    onSecondaryContainer = Color(0xFF00210E),
-    tertiary = Color(0xFF006B58),
+    secondaryContainer = Color(0xFFC5EBD3),
+    onSecondaryContainer = Color(0xFF042111),
+    tertiary = Color(0xFF00685A),
     onTertiary = Color(0xFFFFFFFF),
-    tertiaryContainer = Color(0xFF83F8DC),
-    onTertiaryContainer = Color(0xFF002019),
+    tertiaryContainer = Color(0xFF9DF0DF),
+    onTertiaryContainer = Color(0xFF00201B),
+    background = Color(0xFFF4F7F4),
+    surface = Color(0xFFF4F7F4),
     surfaceContainerLowest = Color(0xFFFFFFFF),
-    surfaceContainerLow = Color(0xFFF0F5F1),
-    surfaceContainer = Color(0xFFE8EFEA),
-    surfaceContainerHigh = Color(0xFFE2E9E4),
-    surfaceContainerHighest = Color(0xFFDCE3DE)
+    surfaceContainerLow = Color(0xFFECF2ED),
+    surfaceContainer = Color(0xFFE5EDE7),
+    surfaceContainerHigh = Color(0xFFDDE7E0),
+    surfaceContainerHighest = Color(0xFFD5E1D9)
 )
 
 val MatrixDark = darkColorScheme(
@@ -252,127 +252,136 @@ val MatrixDark = darkColorScheme(
     surfaceContainerHighest = Color(0xFF212923)
 )
 
-// Seasonal Preset: Spooky (Halloween)
 val SpookyLight = lightColorScheme(
-    primary = Color(0xFFB83D00),
+    primary = Color(0xFFB35312),
     onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFFFFD180),
-    onPrimaryContainer = Color(0xFF3E1200),
-    secondary = Color(0xFF6A1B9A),
+    primaryContainer = Color(0xFFFFDCC4),
+    onPrimaryContainer = Color(0xFF3A1600),
+    secondary = Color(0xFF6B4E8E),
     onSecondary = Color(0xFFFFFFFF),
-    secondaryContainer = Color(0xFFE1BEE7),
-    onSecondaryContainer = Color(0xFF2E004B),
-    tertiary = Color(0xFF2E7D32),
+    secondaryContainer = Color(0xFFEBDDFD),
+    onSecondaryContainer = Color(0xFF250F42),
+    tertiary = Color(0xFF2E6F5E),
     onTertiary = Color(0xFFFFFFFF),
-    tertiaryContainer = Color(0xFFA5D6A7),
-    onTertiaryContainer = Color(0xFF003300),
-    surfaceContainerLowest = Color(0xFFFFF8F5),
-    surfaceContainerLow = Color(0xFFFFF1EB),
-    surfaceContainer = Color(0xFFFCE8DF),
-    surfaceContainerHigh = Color(0xFFF5DDD3),
-    surfaceContainerHighest = Color(0xFFEDD2C6)
+    tertiaryContainer = Color(0xFFC3EFE0),
+    onTertiaryContainer = Color(0xFF04241C),
+    background = Color(0xFFFAF7FB),
+    surface = Color(0xFFFAF7FB),
+    surfaceContainerLowest = Color(0xFFFFFFFF),
+    surfaceContainerLow = Color(0xFFF4EFF7),
+    surfaceContainer = Color(0xFFEDE6F2),
+    surfaceContainerHigh = Color(0xFFE6DDEB),
+    surfaceContainerHighest = Color(0xFFDFD5E6)
 )
 
 val SpookyDark = darkColorScheme(
-    primary = Color(0xFFFF6D00),
-    onPrimary = Color(0xFF4E1D00),
-    primaryContainer = Color(0xFF9F3A00),
-    onPrimaryContainer = Color(0xFFFFD180),
-    secondary = Color(0xFFAB47BC),
-    onSecondary = Color(0xFF4A0072),
-    secondaryContainer = Color(0xFF7B1FA2),
-    onSecondaryContainer = Color(0xFFE1BEE7),
-    tertiary = Color(0xFF00E676),
-    onTertiary = Color(0xFF003814),
-    tertiaryContainer = Color(0xFF00662A),
-    onTertiaryContainer = Color(0xFFA5D6A7),
-    surfaceContainerLowest = Color(0xFF0E0B12),
-    surfaceContainerLow = Color(0xFF1B1424),
-    surfaceContainer = Color(0xFF22192D),
-    surfaceContainerHigh = Color(0xFF2C213B),
-    surfaceContainerHighest = Color(0xFF372B49)
+    primary = Color(0xFFFF9B4A),
+    onPrimary = Color(0xFF4D2100),
+    primaryContainer = Color(0xFF7A3806),
+    onPrimaryContainer = Color(0xFFFFDCC4),
+    secondary = Color(0xFFCBB2F2),
+    onSecondary = Color(0xFF351D58),
+    secondaryContainer = Color(0xFF4D3473),
+    onSecondaryContainer = Color(0xFFEBDDFD),
+    tertiary = Color(0xFF7EDBBF),
+    onTertiary = Color(0xFF00382B),
+    tertiaryContainer = Color(0xFF195445),
+    onTertiaryContainer = Color(0xFFC3EFE0),
+    background = Color(0xFF0D0A12),
+    surface = Color(0xFF0D0A12),
+    surfaceContainerLowest = Color(0xFF09070D),
+    surfaceContainerLow = Color(0xFF15101D),
+    surfaceContainer = Color(0xFF1C1626),
+    surfaceContainerHigh = Color(0xFF251E32),
+    surfaceContainerHighest = Color(0xFF30273F)
 )
 
-// Seasonal Preset: Xmas (Christmas)
 val XmasLight = lightColorScheme(
-    primary = Color(0xFFC62828),
+    primary = Color(0xFFA62639),
     onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFFFFCDD2),
-    onPrimaryContainer = Color(0xFF420000),
-    secondary = Color(0xFF2E7D32),
+    primaryContainer = Color(0xFFFFD9DE),
+    onPrimaryContainer = Color(0xFF400010),
+    secondary = Color(0xFF1F5D43),
     onSecondary = Color(0xFFFFFFFF),
-    secondaryContainer = Color(0xFFA5D6A7),
-    onSecondaryContainer = Color(0xFF003300),
-    tertiary = Color(0xFF8A5000),
+    secondaryContainer = Color(0xFFC7EAD7),
+    onSecondaryContainer = Color(0xFF062115),
+    tertiary = Color(0xFF8C6A24),
     onTertiary = Color(0xFFFFFFFF),
-    tertiaryContainer = Color(0xFFFFF9C4),
-    onTertiaryContainer = Color(0xFF3E2723),
+    tertiaryContainer = Color(0xFFFFEAB9),
+    onTertiaryContainer = Color(0xFF2B1E00),
+    background = Color(0xFFFAF8F4),
+    surface = Color(0xFFFAF8F4),
     surfaceContainerLowest = Color(0xFFFFFFFF),
-    surfaceContainerLow = Color(0xFFF1F8E9),
-    surfaceContainer = Color(0xFFDCEDC8),
-    surfaceContainerHigh = Color(0xFFC5E1A5),
-    surfaceContainerHighest = Color(0xFFAED581)
+    surfaceContainerLow = Color(0xFFF3F3EE),
+    surfaceContainer = Color(0xFFECEEE7),
+    surfaceContainerHigh = Color(0xFFE5E8E0),
+    surfaceContainerHighest = Color(0xFFDEE2D9)
 )
 
 val XmasDark = darkColorScheme(
-    primary = Color(0xFFFF5252),
-    onPrimary = Color(0xFF530000),
-    primaryContainer = Color(0xFF8C0000),
-    onPrimaryContainer = Color(0xFFFFCDD2),
-    secondary = Color(0xFF00E676),
-    onSecondary = Color(0xFF003814),
-    secondaryContainer = Color(0xFF00662A),
-    onSecondaryContainer = Color(0xFFA5D6A7),
-    tertiary = Color(0xFFFFD600),
-    onTertiary = Color(0xFF3E2723),
-    tertiaryContainer = Color(0xFF5D3A00),
-    onTertiaryContainer = Color(0xFFFFE082),
-    surfaceContainerLowest = Color(0xFF09120B),
-    surfaceContainerLow = Color(0xFF122115),
-    surfaceContainer = Color(0xFF18291C),
-    surfaceContainerHigh = Color(0xFF203625),
-    surfaceContainerHighest = Color(0xFF2B4431)
+    primary = Color(0xFFFF8A9B),
+    onPrimary = Color(0xFF5D0A1B),
+    primaryContainer = Color(0xFF831B2D),
+    onPrimaryContainer = Color(0xFFFFD9DE),
+    secondary = Color(0xFF7FD1AE),
+    onSecondary = Color(0xFF063825),
+    secondaryContainer = Color(0xFF1A4F3A),
+    onSecondaryContainer = Color(0xFFC7EAD7),
+    tertiary = Color(0xFFE7C87B),
+    onTertiary = Color(0xFF3E2D00),
+    tertiaryContainer = Color(0xFF5C4612),
+    onTertiaryContainer = Color(0xFFFFEAB9),
+    background = Color(0xFF0A100D),
+    surface = Color(0xFF0A100D),
+    surfaceContainerLowest = Color(0xFF070C09),
+    surfaceContainerLow = Color(0xFF101914),
+    surfaceContainer = Color(0xFF15211B),
+    surfaceContainerHigh = Color(0xFF1D2B24),
+    surfaceContainerHighest = Color(0xFF26362E)
 )
 
-// Seasonal Preset: NewYr (New Year)
 val NewYrLight = lightColorScheme(
-    primary = Color(0xFF8C5000),
+    primary = Color(0xFF8A671F),
     onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFFFFF9C4),
-    onPrimaryContainer = Color(0xFF3B2D00),
-    secondary = Color(0xFF0284C7),
+    primaryContainer = Color(0xFFFFEAB5),
+    onPrimaryContainer = Color(0xFF2B1D00),
+    secondary = Color(0xFF47607E),
     onSecondary = Color(0xFFFFFFFF),
-    secondaryContainer = Color(0xFFE0F2FE),
-    onSecondaryContainer = Color(0xFF075985),
-    tertiary = Color(0xFFC2185B),
+    secondaryContainer = Color(0xFFD5E4F7),
+    onSecondaryContainer = Color(0xFF0B1E36),
+    tertiary = Color(0xFF9E4768),
     onTertiary = Color(0xFFFFFFFF),
-    tertiaryContainer = Color(0xFFF8BBD0),
-    onTertiaryContainer = Color(0xFF4A001F),
-    surfaceContainerLowest = Color(0xFFFFFBF2),
-    surfaceContainerLow = Color(0xFFFAF3E3),
-    surfaceContainer = Color(0xFFF4EBD6),
-    surfaceContainerHigh = Color(0xFFECE2CA),
-    surfaceContainerHighest = Color(0xFFE4D8BE)
+    tertiaryContainer = Color(0xFFFFD8E4),
+    onTertiaryContainer = Color(0xFF3B081F),
+    background = Color(0xFFFAF9F6),
+    surface = Color(0xFFFAF9F6),
+    surfaceContainerLowest = Color(0xFFFFFFFF),
+    surfaceContainerLow = Color(0xFFF3F1EC),
+    surfaceContainer = Color(0xFFECEAE3),
+    surfaceContainerHigh = Color(0xFFE5E3DC),
+    surfaceContainerHighest = Color(0xFFDEDCD4)
 )
 
 val NewYrDark = darkColorScheme(
-    primary = Color(0xFFFFD600),
-    onPrimary = Color(0xFF3B2D00),
-    primaryContainer = Color(0xFF8B6C00),
-    onPrimaryContainer = Color(0xFFFFF9C4),
-    secondary = Color(0xFF38BDF8),
-    onSecondary = Color(0xFF075985),
-    secondaryContainer = Color(0xFF0369A1),
-    onSecondaryContainer = Color(0xFFE0F2FE),
-    tertiary = Color(0xFFFF4081),
-    onTertiary = Color(0xFF4A001F),
-    tertiaryContainer = Color(0xFF880E4F),
-    onTertiaryContainer = Color(0xFFF8BBD0),
-    surfaceContainerLowest = Color(0xFF090D14),
-    surfaceContainerLow = Color(0xFF101724),
-    surfaceContainer = Color(0xFF161F30),
-    surfaceContainerHigh = Color(0xFF1E2A40),
-    surfaceContainerHighest = Color(0xFF273652)
+    primary = Color(0xFFEBD084),
+    onPrimary = Color(0xFF3E2E00),
+    primaryContainer = Color(0xFF5D470F),
+    onPrimaryContainer = Color(0xFFFFEAB5),
+    secondary = Color(0xFFB5CCE8),
+    onSecondary = Color(0xFF1E324B),
+    secondaryContainer = Color(0xFF334965),
+    onSecondaryContainer = Color(0xFFD5E4F7),
+    tertiary = Color(0xFFF0A6BF),
+    onTertiary = Color(0xFF4D152C),
+    tertiaryContainer = Color(0xFF6B2A43),
+    onTertiaryContainer = Color(0xFFFFD8E4),
+    background = Color(0xFF090D16),
+    surface = Color(0xFF090D16),
+    surfaceContainerLowest = Color(0xFF060910),
+    surfaceContainerLow = Color(0xFF101624),
+    surfaceContainer = Color(0xFF161E2F),
+    surfaceContainerHigh = Color(0xFF1F283D),
+    surfaceContainerHighest = Color(0xFF28334C)
 )
 
 data class ColorPreset(
@@ -392,12 +401,12 @@ val BasePresets = listOf(
     ColorPreset("Purple", Color(0xFF6750A4), Color(0xFF625B71), Color(0xFF7D5260), RoyalPurpleLight, RoyalPurpleDark)
 )
 
-val PrismPreset = ColorPreset("Prism", Color(0xFF818CF8), Color(0xFF38BDF8), Color(0xFFA78BFA), PrismLight, PrismDark)
+val PrismPreset = ColorPreset("Prism", Color(0xFFFF6B9D), Color(0xFF4CE0E8), Color(0xFFFFC857), PrismLight, PrismDark)
 val MatrixPreset = ColorPreset("Matrix", Color(0xFF00FF66), Color(0xFF33FF88), Color(0xFF64DBC0), MatrixLight, MatrixDark)
 
-val SpookyPreset = ColorPreset("Spooky", Color(0xFFFF6D00), Color(0xFFAB47BC), Color(0xFF00E676), SpookyLight, SpookyDark)
-val XmasPreset = ColorPreset("Christmas", Color(0xFFFF5252), Color(0xFF00E676), Color(0xFFFFD600), XmasLight, XmasDark)
-val NewYrPreset = ColorPreset("New Year", Color(0xFFFFD600), Color(0xFF38BDF8), Color(0xFFFF4081), NewYrLight, NewYrDark)
+val SpookyPreset = ColorPreset("Spooky", Color(0xFFFF9B4A), Color(0xFF9F7CE0), Color(0xFF7EDBBF), SpookyLight, SpookyDark)
+val XmasPreset = ColorPreset("Christmas", Color(0xFFC43B4E), Color(0xFF2A7A58), Color(0xFFE7C87B), XmasLight, XmasDark)
+val NewYrPreset = ColorPreset("New Year", Color(0xFFEBD084), Color(0xFFB5CCE8), Color(0xFFF0A6BF), NewYrLight, NewYrDark)
 
 fun getAvailablePresets(
     unlockedPrism: Boolean = false,

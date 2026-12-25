@@ -152,14 +152,12 @@ fun AddFolderDialog(
             val scrollState = rememberScrollState()
 
             if (isWideLayout) {
-                // Split 2-Column Wide Landscape / Tablet Mode
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .verticalScroll(scrollState),
                     horizontalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    // Left Column: Presets & Path Summary
                     Column(modifier = Modifier.weight(0.5f)) {
                         Text(
                             text = stringResource(R.string.add_folder_quick_presets),
@@ -222,7 +220,6 @@ fun AddFolderDialog(
                         }
                     }
 
-                    // Right Column: Custom File Manager Picker & Folder Name Input
                     Column(modifier = Modifier.weight(0.5f)) {
                         Text(
                             text = stringResource(R.string.add_folder_custom_header),
@@ -303,7 +300,6 @@ fun AddFolderDialog(
                     }
                 }
             } else {
-                // Portrait Single Column Layout
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -645,9 +641,7 @@ private fun ExpressivePresetChip(
     }
 }
 
-/**
- * Resolves a storage framework tree Uri (SAF) into a filesystem path and human-readable folder name.
- */
+/** Resolves a SAF tree URI to (filesystemPath, displayName), or null if unsupported. */
 private fun resolveFolderPathFromUri(context: Context, uri: Uri): Pair<String, String>? {
     return try {
         val docId = DocumentsContract.getTreeDocumentId(uri)

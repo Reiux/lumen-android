@@ -13,12 +13,10 @@ import java.io.File
 object RomDetector {
 
     fun isStockOrAosp(context: Context): Boolean {
-        // 1. Direct file probe: Google Sans Flex or regular Google Sans on disk
         if (hasGoogleSansFont()) {
             return true
         }
 
-        // 2. Check for Google Pixel or AOSP launcher (LineageOS, crDroid, PixelOS, etc.)
         val pm = context.packageManager
         val homeIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
         val resolveInfo = pm.resolveActivity(homeIntent, PackageManager.MATCH_DEFAULT_ONLY)
@@ -33,7 +31,7 @@ object RomDetector {
             return true
         }
 
-        // 3. Fallback OEM check: If OEM skin properties exist and no AOSP fonts were found
+        // Fallback: reject known OEM skins when neither Google Sans nor AOSP launcher matched
         val oemProps = listOf(
             "ro.miui.ui.version.name",       // Xiaomi HyperOS / MIUI
             "ro.build.version.oneui",        // Samsung One UI
@@ -179,7 +177,6 @@ object SystemFontProvider {
             }
         }
 
-        // Fallback: check fonts.xml references
         val fromXml = findFontFromXml("GoogleSansFlex") ?: findFontFromXml("GoogleSans-Flex")
         if (fromXml != null) {
             cachedFlexFile = fromXml
@@ -293,7 +290,6 @@ object SystemFontProvider {
         if (resolvedFamily) return cachedFamily
         resolvedFamily = true
 
-        // Priority 1: Google Sans Flex Variable Font
         val flexFile = findFlexFontFile()
         if (flexFile != null) {
             try {
@@ -306,7 +302,6 @@ object SystemFontProvider {
             } catch (_: Exception) {}
         }
 
-        // Priority 2: Google Sans Static
         val regularFile = findRegularFontFile()
         if (regularFile != null) {
             try {
@@ -319,7 +314,6 @@ object SystemFontProvider {
             } catch (_: Exception) {}
         }
 
-        // Priority 3: System named typeface
         val systemNames = listOf("google-sans", "google-sans-medium", "google-sans-flex", "product-sans")
         for (name in systemNames) {
             try {
@@ -332,7 +326,6 @@ object SystemFontProvider {
             } catch (_: Exception) {}
         }
 
-        // Priority 4: Bundled Google Sans Flex inside APK
         try {
             val fam = FontFamily(Font(R.font.google_sans_flex))
             cachedFamily = fam
@@ -346,7 +339,6 @@ object SystemFontProvider {
         if (resolvedRoundedFamily) return cachedRoundedFamily
         resolvedRoundedFamily = true
 
-        // Priority 1: Dedicated Google Sans Rounded font file if available on the system
         val roundedFile = findRoundedFontFile()
         if (roundedFile != null) {
             try {
@@ -359,7 +351,6 @@ object SystemFontProvider {
             } catch (_: Exception) {}
         }
 
-        // Priority 2: Google Sans Flex Variable Font with 'ROND' 100 variation axis applied
         val flexFile = findFlexFontFile()
         if (flexFile != null) {
             try {
@@ -383,7 +374,6 @@ object SystemFontProvider {
             } catch (_: Exception) {}
         }
 
-        // Priority 3: Fallback to system-named font if recognized
         val systemRoundedNames = listOf("google-sans-rounded", "google-sans-rounded-medium")
         for (name in systemRoundedNames) {
             try {
@@ -396,14 +386,12 @@ object SystemFontProvider {
             } catch (_: Exception) {}
         }
 
-        // Priority 4: Bundled Google Sans Flex with 'ROND' 100 inside APK
         try {
             val fam = FontFamily(Font(R.font.google_sans_flex_round))
             cachedRoundedFamily = fam
             return fam
         } catch (_: Exception) {}
 
-        // Fallback to regular Google Sans
         val fallback = getGoogleSansFamily()
         cachedRoundedFamily = fallback
         return fallback

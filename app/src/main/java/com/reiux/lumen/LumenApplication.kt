@@ -12,18 +12,26 @@ import com.reiux.lumen.data.repository.AccountRepository
 import com.reiux.lumen.data.repository.SettingsRepository
 import com.reiux.lumen.data.repository.UploadRepository
 import com.reiux.lumen.service.BackgroundUploadWorker
+import com.reiux.lumen.service.LumenSyncTileService
 import com.reiux.lumen.service.MediaContentJobService
 import com.reiux.lumen.service.UploadForegroundService
+import com.reiux.lumen.util.FolderFilterMatcher
 import com.reiux.lumen.util.FolderWatcherManager
 import com.reiux.lumen.util.LumenLogger
+import com.reiux.lumen.util.MediaFileReader
 import com.reiux.lumen.util.MediaPermissionState
+import com.reiux.lumen.util.ScanProgress
 import com.reiux.lumen.util.mediaPermissionState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -45,9 +53,30 @@ class LumenApplication : Application() {
         private set
 
     val mediaScanMutex = Mutex()
+    val isManualScanInProgress = java.util.concurrent.atomic.AtomicBoolean(false)
 
     @Volatile
     var startedFromBootBroadcast: Boolean = false
+
+    private val _isHeadlessScanActive = MutableStateFlow(false)
+    val isHeadlessScanActive: StateFlow<Boolean> = _isHeadlessScanActive.asStateFlow()
+
+    private val _widgetTransientMessage = MutableStateFlow<String?>(null)
+    val widgetTransientMessage: StateFlow<String?> = _widgetTransientMessage.asStateFlow()
+    private var widgetFeedbackJob: Job? = null
+
+    fun flashWidgetFeedback(message: String, durationMs: Long = 4_500L) {
+        _widgetTransientMessage.value = message
+        widgetFeedbackJob?.cancel()
+        widgetFeedbackJob = appScope.launch {
+            com.reiux.lumen.widget.LumenBackupWidget.requestUpdateAll(this@LumenApplication)
+            kotlinx.coroutines.delay(durationMs)
+            if (_widgetTransientMessage.value == message) {
+                _widgetTransientMessage.value = null
+                com.reiux.lumen.widget.LumenBackupWidget.requestUpdateAll(this@LumenApplication)
+            }
+        }
+    }
 
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -56,27 +85,36 @@ class LumenApplication : Application() {
         instance = this
         settingsRepository = SettingsRepository(this)
         com.reiux.lumen.util.LumenLogger.init(this, settingsRepository.settings.value.saveLogsEnabled)
+        com.reiux.lumen.util.TrustedClock.init(this)
+        appScope.launch { com.reiux.lumen.util.TrustedClock.refreshFromNetwork(this@LumenApplication) }
         val authClient = com.reiux.lumen.data.network.GoogleAuthClient()
         accountRepository = AccountRepository(this, authClient = authClient)
         uploadRepository = UploadRepository(this, settingsRepository, accountRepository, authClient = authClient)
 
         publishDynamicShortcuts()
 
-        // Clean stale account blocks for accounts that no longer exist
         val validAccountEmails = accountRepository.accounts.value.map { it.email }.toSet()
+        val primaryEmail = (accountRepository.selectedAccount.value ?: accountRepository.accounts.value.firstOrNull())?.email
         settingsRepository.cleanStaleAccountBlocks(validAccountEmails)
+        settingsRepository.rebindOrphanedFolders(validAccountEmails, primaryEmail)
 
-        // Clean leftover temporary staged files and stale update downloads from any interrupted/killed previous sessions
+        // Sweep stale staged files and update APKs from killed sessions
         val appStartMillis = System.currentTimeMillis()
         appScope.launch {
+            val persistedQueuePaths = try {
+                uploadRepository.getPersistedPendingFilePaths()
+            } catch (_: Exception) {
+                emptySet()
+            }
             try {
-                com.reiux.lumen.util.MediaFileReader.cleanupStaleStagingOnStartup(
+                MediaFileReader.cleanupStaleStagingOnStartup(
                     this@LumenApplication,
                     appStartMillis - 5_000L,
-                    // Never sweep staged sources the live queue still references.
-                    protectedPaths = uploadRepository.queue.value.mapTo(mutableSetOf()) { it.filePath }
+                    // Never sweep staged sources still referenced by persisted or live queues.
+                    protectedPaths = persistedQueuePaths + uploadRepository.queue.value.map { it.filePath }
                 )
             } catch (_: Exception) {}
+            uploadRepository.recoverPersistedQueueOnStartup()
             try {
                 val updatesDir = File(cacheDir, "updates")
                 if (updatesDir.exists() && updatesDir.isDirectory) {
@@ -96,7 +134,6 @@ class LumenApplication : Application() {
             } catch (_: Exception) {}
         }
 
-        // Continuous in-process folder watcher
         folderWatcher = FolderWatcherManager(
             context = this,
             settingsRepository = settingsRepository,
@@ -114,7 +151,8 @@ class LumenApplication : Application() {
             val filesByAccount = mutableMapOf<String, MutableList<File>>()
             for (file in newFiles) {
                 val matchingFolders = enabledFolders.filter {
-                    FolderWatcherManager.isPathMatchingFolder(file.absolutePath, it)
+                    FolderWatcherManager.isPathMatchingFolder(file.absolutePath, it) &&
+                        FolderFilterMatcher.matches(file.name, file.length(), it)
                 }
                 for (folder in matchingFolders) {
                     val email = folder.accountEmail?.trim() ?: continue
@@ -136,8 +174,7 @@ class LumenApplication : Application() {
         }
         folderWatcher.start()
 
-        // Schedule OS-level MediaStore triggers via JobScheduler whenever auto-backup is enabled,
-        // and cancel the JobScheduler watcher immediately when auto-backup is disabled.
+        // Sync JobScheduler MediaStore watcher with autoBackupEnabled
         appScope.launch {
             settingsRepository.settings
                 .map { it.autoBackupEnabled }
@@ -152,7 +189,7 @@ class LumenApplication : Application() {
                 }
         }
 
-        // Schedule periodic background update checks so users get notified of new releases
+        // Sync periodic WorkManager update check with autoCheckUpdates
         appScope.launch {
             val workManager = androidx.work.WorkManager.getInstance(this@LumenApplication)
             settingsRepository.settings
@@ -218,6 +255,153 @@ class LumenApplication : Application() {
                 }
             }
         }
+
+        // Push state transitions to the ACTIVE Quick Settings tile and Glance widget.
+        appScope.launch {
+            combine(
+                combine(
+                    uploadRepository.isUploading,
+                    uploadRepository.isPaused,
+                    uploadRepository.conditionNotice,
+                    uploadRepository.accountBlock,
+                    uploadRepository.queue.map { q ->
+                        val pending = q.count {
+                            it.status == com.reiux.lumen.data.model.UploadStatus.QUEUED ||
+                                it.status == com.reiux.lumen.data.model.UploadStatus.HASHING ||
+                                it.status == com.reiux.lumen.data.model.UploadStatus.CHECKING ||
+                                it.status == com.reiux.lumen.data.model.UploadStatus.UPLOADING ||
+                                it.status == com.reiux.lumen.data.model.UploadStatus.COMMITTING
+                        }
+                        val done = q.count { it.status == com.reiux.lumen.data.model.UploadStatus.COMPLETED }
+                        val failed = q.count { it.status == com.reiux.lumen.data.model.UploadStatus.FAILED }
+                        Triple(pending, done, failed)
+                    }.distinctUntilChanged()
+                ) { u, p, cn, blk, counts -> listOf(u, p, cn, blk?.kind, counts) },
+                combine(
+                    accountRepository.accounts.map { it.size }.distinctUntilChanged(),
+                    accountRepository.selectedAccount.map { it?.email }.distinctUntilChanged(),
+                    settingsRepository.settings.map {
+                        Triple(
+                            it.folders.map { f -> Triple(f.path, f.enabled, f.accountEmail) },
+                            it.autoBackupEnabled,
+                            it.activeAlbumOverride?.albumTitle
+                        )
+                    }.distinctUntilChanged(),
+                    isHeadlessScanActive,
+                    widgetTransientMessage
+                ) { accCount, selectedEmail, settingsMeta, scanning, msg ->
+                    listOf(accCount, selectedEmail, settingsMeta, scanning, msg)
+                }
+            ) { a, b -> a to b }
+                .distinctUntilChanged()
+                .collectLatest {
+                    kotlinx.coroutines.delay(200L)
+                    LumenSyncTileService.requestTileUpdate(this@LumenApplication)
+                    com.reiux.lumen.widget.LumenBackupWidget.requestUpdateAll(this@LumenApplication)
+                }
+        }
+    }
+
+    fun startHeadlessManualSync(): Job {
+        if (!isManualScanInProgress.compareAndSet(false, true)) {
+            return kotlinx.coroutines.CompletableDeferred(Unit)
+        }
+        if (uploadRepository.isUploading.value || accountRepository.accounts.value.isEmpty()) {
+            isManualScanInProgress.set(false)
+            return kotlinx.coroutines.CompletableDeferred(Unit)
+        }
+        _widgetTransientMessage.value = null
+        _isHeadlessScanActive.value = true
+        return appScope.launch {
+            LumenSyncTileService.requestTileUpdate(this@LumenApplication)
+            com.reiux.lumen.widget.LumenBackupWidget.requestUpdateAll(this@LumenApplication)
+            var scannedFoldersCount = 0
+            try {
+                val allAccounts = accountRepository.accounts.value
+                val primaryEmail = (accountRepository.selectedAccount.value ?: allAccounts.firstOrNull())?.email
+                val currentSettings = settingsRepository.settings.value
+                allAccounts.forEach { acc ->
+                    val includeUnassigned = acc.email.equals(primaryEmail, ignoreCase = true)
+                    scannedFoldersCount += scanAndEnqueueAccountFolders(acc, currentSettings, includeUnassigned)
+                }
+                val started = resumeQueuedAfterHeadlessScan(allAccounts, currentSettings)
+                if (!started && !uploadRepository.isUploading.value) {
+                    notifyHeadlessScanIdleResult(scannedFoldersCount)
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                LumenLogger.e("Service", tr = e) { "Headless QS tile sync failed: ${e.message}" }
+            } finally {
+                _isHeadlessScanActive.value = false
+                isManualScanInProgress.set(false)
+                LumenSyncTileService.requestTileUpdate(this@LumenApplication)
+                com.reiux.lumen.widget.LumenBackupWidget.requestUpdateAll(this@LumenApplication)
+            }
+        }
+    }
+
+    private suspend fun notifyHeadlessScanIdleResult(scannedFoldersCount: Int) {
+        val timeLabel = android.text.format.DateFormat.getTimeFormat(this).format(java.util.Date())
+        val feedback = if (scannedFoldersCount == 0) {
+            getString(R.string.widget_toast_no_folders)
+        } else {
+            getString(R.string.widget_status_checked_up_to_date, timeLabel)
+        }
+        flashWidgetFeedback(feedback, durationMs = 15_000L)
+        val toastText = getString(
+            if (scannedFoldersCount == 0) R.string.widget_toast_no_folders else R.string.widget_toast_up_to_date
+        )
+        kotlinx.coroutines.withContext(Dispatchers.Main) {
+            android.widget.Toast.makeText(this@LumenApplication, toastText, android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private suspend fun scanAndEnqueueAccountFolders(
+        account: com.reiux.lumen.data.model.GoogleAccount,
+        currentSettings: com.reiux.lumen.data.model.BackupSettings,
+        includeUnassigned: Boolean = false
+    ): Int {
+        val accountFolders = settingsRepository.getFoldersForAccount(account.email).filter { it.enabled }
+        val assigned = accountFolders.filter { !it.accountEmail.isNullOrBlank() }
+        val unassigned = if (includeUnassigned) accountFolders.filter { it.accountEmail.isNullOrBlank() } else emptyList()
+        enqueueScannedFolderGroup(assigned, account, currentSettings, allowDeleteAfterBackup = true)
+        enqueueScannedFolderGroup(unassigned, account, currentSettings, allowDeleteAfterBackup = false)
+        return assigned.size + unassigned.size
+    }
+
+    private suspend fun enqueueScannedFolderGroup(
+        folders: List<com.reiux.lumen.data.model.BackupFolder>,
+        account: com.reiux.lumen.data.model.GoogleAccount,
+        currentSettings: com.reiux.lumen.data.model.BackupSettings,
+        allowDeleteAfterBackup: Boolean
+    ) {
+        if (folders.isEmpty()) return
+        var lastProgress = ScanProgress(0, 0, "")
+        MediaFileReader.scanMediaFilesIncremental(this, folders).collect { lastProgress = it }
+        if (lastProgress.scannedFiles.isEmpty()) return
+        uploadRepository.enqueueScannedWithPolicy(
+            scannedFiles = lastProgress.scannedFiles,
+            account = account,
+            policy = UploadRepository.EnqueuePolicy(
+                storageSaver = currentSettings.storageSaverQuality,
+                useQuota = currentSettings.useQuota,
+                allowDeleteAfterBackup = allowDeleteAfterBackup,
+                isManualTrigger = true
+            )
+        )
+    }
+
+    private fun resumeQueuedAfterHeadlessScan(
+        allAccounts: List<com.reiux.lumen.data.model.GoogleAccount>,
+        currentSettings: com.reiux.lumen.data.model.BackupSettings
+    ): Boolean {
+        if (uploadRepository.isUploading.value) return true
+        val hasQueued = uploadRepository.queue.value.any { it.status == com.reiux.lumen.data.model.UploadStatus.QUEUED }
+        if (!hasQueued) return false
+        val resumeAcc = accountRepository.selectedAccount.value ?: allAccounts.firstOrNull() ?: return false
+        uploadRepository.startQueue(resumeAcc, currentSettings.storageSaverQuality, currentSettings.useQuota)
+        return true
     }
 
     private fun publishDynamicShortcuts() {
@@ -256,10 +440,7 @@ class LumenApplication : Application() {
         }
     }
 
-    /**
-     * Checks enabled folders for any recent media and enqueues them for background backup.
-     * Can be invoked by BootReceiver on startup or MediaContentJobService on OS MediaStore trigger.
-     */
+    /** Scans enabled folders for recent media and enqueues them (called from BootReceiver / MediaContentJobService). */
     @JvmOverloads
     fun checkAndEnqueueRecentMedia(fromBoot: Boolean = false, clearBootFlag: Boolean = false): Job {
         if (fromBoot) {
@@ -359,11 +540,8 @@ class LumenApplication : Application() {
                                                 continue
                                             }
                                             if (mediaId > maxId) maxId = mediaId
-                                            if (fileReady && file != null &&
-                                                FolderWatcherManager.isPathMatchingFolder(file.absolutePath, folder) &&
-                                                file.extension.lowercase() in supportedExts
-                                            ) {
-                                                folderNewFiles.add(file)
+                                            if (isEligibleRecentMediaFile(fileReady, file, folder, supportedExts)) {
+                                                folderNewFiles.add(file!!)
                                             }
                                         }
                                     }
@@ -398,6 +576,18 @@ class LumenApplication : Application() {
                 }
             }
         }
+    }
+
+    private fun isEligibleRecentMediaFile(
+        fileReady: Boolean,
+        file: File?,
+        folder: com.reiux.lumen.data.model.BackupFolder,
+        supportedExts: Set<String>
+    ): Boolean {
+        if (!fileReady || file == null) return false
+        if (file.extension.lowercase() !in supportedExts) return false
+        return FolderWatcherManager.isPathMatchingFolder(file.absolutePath, folder) &&
+            FolderFilterMatcher.matches(file.name, file.length(), folder)
     }
 
     companion object {

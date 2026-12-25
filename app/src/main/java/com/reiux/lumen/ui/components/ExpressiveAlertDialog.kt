@@ -36,10 +36,7 @@ enum class ExpressiveDialogTone {
     ERROR
 }
 
-/**
- * Material 3 Expressive dialog wrapper around [PredictiveAlertDialog] with a tonal icon badge,
- * bold titleLarge header, responsive container width, and expressive pill-to-squircle action buttons.
- */
+/** Dialog wrapper around [PredictiveAlertDialog] with icon badge, responsive width, and action buttons. */
 @Composable
 fun ExpressiveAlertDialog(
     onDismissRequest: () -> Unit,
@@ -188,9 +185,7 @@ fun ExpressiveAlertDialog(
     )
 }
 
-/**
- * Tinted M3E callout container for warning details, impact summaries, or error text inside dialogs.
- */
+/** Tinted callout container for warnings, summaries, or errors inside dialogs. */
 @Composable
 fun ExpressiveDialogCallout(
     modifier: Modifier = Modifier,

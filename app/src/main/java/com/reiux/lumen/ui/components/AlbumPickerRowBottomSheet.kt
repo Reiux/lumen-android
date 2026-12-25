@@ -237,7 +237,6 @@ fun AlbumDestinationBottomSheet(
                     .fillMaxWidth()
                     .weight(1f, fill = false)
             ) {
-                // Option 1: No album
                 item {
                     RadioChoiceRow(
                         title = stringResource(R.string.album_choice_none),
@@ -247,7 +246,6 @@ fun AlbumDestinationBottomSheet(
                     )
                 }
 
-                // Option 2: Named after folder (folder dialogs only)
                 if (!isManualUploadDialog) {
                     item {
                         RadioChoiceRow(
@@ -263,7 +261,6 @@ fun AlbumDestinationBottomSheet(
                     }
                 }
 
-                // Option 3: By month (Manual upload dialog only)
                 if (isManualUploadDialog) {
                     item {
                         RadioChoiceRow(
@@ -282,7 +279,6 @@ fun AlbumDestinationBottomSheet(
                     )
                 }
 
-                // Option 4: Saved albums
                 if (accountAlbums.isEmpty()) {
                     item {
                         Text(
@@ -310,7 +306,6 @@ fun AlbumDestinationBottomSheet(
                     )
                 }
 
-                // Add album & Manage albums
                 item {
                     Row(
                         modifier = Modifier

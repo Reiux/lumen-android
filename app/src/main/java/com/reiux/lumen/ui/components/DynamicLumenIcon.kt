@@ -2,6 +2,7 @@ package com.reiux.lumen.ui.components
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -11,6 +12,16 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.reiux.lumen.ui.theme.MatrixDark
+import com.reiux.lumen.ui.theme.MatrixLight
+import com.reiux.lumen.ui.theme.NewYrDark
+import com.reiux.lumen.ui.theme.NewYrLight
+import com.reiux.lumen.ui.theme.PrismDark
+import com.reiux.lumen.ui.theme.PrismLight
+import com.reiux.lumen.ui.theme.SpookyDark
+import com.reiux.lumen.ui.theme.SpookyLight
+import com.reiux.lumen.ui.theme.XmasDark
+import com.reiux.lumen.ui.theme.XmasLight
 import com.reiux.lumen.util.Season
 
 @Composable
@@ -26,24 +37,13 @@ fun DynamicLumenIcon(
     blade4Color: Color? = null,
     centerColor: Color? = null
 ) {
-    val (seasonB1, seasonB2, seasonB3, seasonB4, seasonCenter) = when (activeSeason) {
-        Season.HALLOWEEN -> Quintuple(
-            Color(0xFFFF6D00), Color(0xFF7B1FA2), Color(0xFF00E676), Color(0xFFFF3D00), Color(0xFFFFD600)
-        )
-        Season.CHRISTMAS -> Quintuple(
-            Color(0xFFD50000), Color(0xFF00C853), Color(0xFFFFD600), Color(0xFF80D8FF), Color(0xFFFFD600)
-        )
-        Season.NEW_YEAR -> Quintuple(
-            Color(0xFFFFD600), Color(0xFF00F2FE), Color(0xFFFF007F), Color(0xFFE0E0E0), Color(0xFFE0E0E0)
-        )
-        Season.NONE -> Quintuple(null, null, null, null, null)
-    }
+    val blades = resolveAppliedThemeBlades(MaterialTheme.colorScheme, activeSeason)
 
-    val b1 = blade1Color ?: seasonB1 ?: MaterialTheme.colorScheme.primary
-    val b2 = blade2Color ?: seasonB2 ?: MaterialTheme.colorScheme.secondary
-    val b3 = blade3Color ?: seasonB3 ?: MaterialTheme.colorScheme.tertiary
-    val b4 = blade4Color ?: seasonB4 ?: MaterialTheme.colorScheme.primaryContainer
-    val center = centerColor ?: seasonCenter ?: MaterialTheme.colorScheme.onSurface
+    val b1 = blade1Color ?: blades.b1
+    val b2 = blade2Color ?: blades.b2
+    val b3 = blade3Color ?: blades.b3
+    val b4 = blade4Color ?: blades.b4
+    val center = centerColor ?: blades.center
 
     val bladePath = androidx.compose.runtime.remember { Path() }
 
@@ -76,14 +76,12 @@ fun DynamicLumenIcon(
                     close()
                 }
 
-                // Draw 4 rotating aperture blades
                 bladeColors.forEachIndexed { index, color ->
                     rotate(degrees = index * 90f, pivot = this.center) {
                         drawPath(path = bladePath, color = color)
                     }
                 }
 
-                // Central Radiant Lens Core
                 drawCircle(
                     color = center,
                     radius = 7f * scale,
@@ -94,10 +92,53 @@ fun DynamicLumenIcon(
     }
 }
 
-private data class Quintuple<T1, T2, T3, T4, T5>(
-    val first: T1,
-    val second: T2,
-    val third: T3,
-    val fourth: T4,
-    val fifth: T5
+private data class LogoBladePalette(
+    val b1: Color,
+    val b2: Color,
+    val b3: Color,
+    val b4: Color,
+    val center: Color
 )
+
+private val APPLIED_THEME_BLADES: Map<Color, LogoBladePalette> = mapOf(
+    PrismDark.primary to LogoBladePalette(
+        Color(0xFFFF7EB6), Color(0xFF5CE1E6), Color(0xFFFFC857), Color(0xFFB49BFF), Color(0xFFF8FAFF)
+    ),
+    PrismLight.primary to LogoBladePalette(
+        Color(0xFFD62B70), Color(0xFF00839B), Color(0xFFD97706), Color(0xFF7C3AED), Color(0xFF1A1525)
+    ),
+    MatrixDark.primary to LogoBladePalette(
+        Color(0xFF00FF66), Color(0xFF00C853), Color(0xFF008F3B), Color(0xFF005724), Color(0xFFD8FFE6)
+    ),
+    MatrixLight.primary to LogoBladePalette(
+        Color(0xFF006B2E), Color(0xFF008F3B), Color(0xFF1E5E3A), Color(0xFF4CAF76), Color(0xFF00210B)
+    ),
+    XmasDark.primary to LogoBladePalette(
+        Color(0xFFFF8A9B), Color(0xFF7FD1AE), Color(0xFFE7C87B), Color(0xFFD7EBF2), Color(0xFFFFF8EB)
+    ),
+    XmasLight.primary to LogoBladePalette(
+        Color(0xFFA62639), Color(0xFF1F5D43), Color(0xFF8C6A24), Color(0xFF4C7280), Color(0xFF1F1614)
+    ),
+    SpookyDark.primary to LogoBladePalette(
+        Color(0xFFFF9B4A), Color(0xFFCBB2F2), Color(0xFF7EDBBF), Color(0xFF7D6CA8), Color(0xFFFFF0D8)
+    ),
+    SpookyLight.primary to LogoBladePalette(
+        Color(0xFFB35312), Color(0xFF6B4E8E), Color(0xFF2E6F5E), Color(0xFF493366), Color(0xFF1E1326)
+    ),
+    NewYrDark.primary to LogoBladePalette(
+        Color(0xFFEBD084), Color(0xFFB5CCE8), Color(0xFFF0A6BF), Color(0xFFE3E8F2), Color(0xFFFFFAEC)
+    ),
+    NewYrLight.primary to LogoBladePalette(
+        Color(0xFF8A671F), Color(0xFF47607E), Color(0xFF9E4768), Color(0xFF738299), Color(0xFF161D2B)
+    )
+)
+
+@Suppress("UNUSED_PARAMETER")
+private fun resolveAppliedThemeBlades(scheme: ColorScheme, activeSeason: Season): LogoBladePalette =
+    APPLIED_THEME_BLADES[scheme.primary] ?: LogoBladePalette(
+        scheme.primary,
+        scheme.secondary,
+        scheme.tertiary,
+        scheme.primaryContainer,
+        scheme.onSurface
+    )

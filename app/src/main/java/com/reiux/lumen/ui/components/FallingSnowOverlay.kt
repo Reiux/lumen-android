@@ -1,8 +1,6 @@
 package com.reiux.lumen.ui.components
 
-import android.provider.Settings
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -14,144 +12,110 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.luminance
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import kotlin.math.PI
 import kotlin.math.sin
 import kotlin.random.Random
 
-private class SnowflakeState(
-    var xFraction: Float,
-    var yFraction: Float,
-    var speedPerSecond: Float,
-    var radiusDp: Float,
-    var baseAlpha: Float,
-    var swayAmplitudeDp: Float,
-    var swaySpeed: Float,
-    var swayPhase: Float
-)
+private class SnowflakeState {
+    var xFraction: Float = 0f
+    var yFraction: Float = 0f
+    var speedPerSecond: Float = 0.06f
+    var radiusDp: Float = 2f
+    var baseAlpha: Float = 0.4f
+    var swayAmplitudeDp: Float = 8f
+    var swaySpeed: Float = 1f
+    var swayPhase: Float = 0f
+}
 
-private fun randomSnowflake(random: Random, initialYFraction: Float): SnowflakeState {
-    // 3 subtle depth tiers: 0 = distant/small/slow, 1 = mid, 2 = foreground/larger/faster
-    val tier = when (val roll = random.nextFloat()) {
+private fun resetSnowflake(target: SnowflakeState, random: Random, initialYFraction: Float) {
+    // Depth tiers: 0=far/slow, 1=mid, 2=near/fast
+    val tier = when (random.nextFloat()) {
         in 0f..0.45f -> 0
         in 0.45f..0.82f -> 1
         else -> 2
     }
-    val (speed, radiusDp, alpha, swayAmp) = when (tier) {
-        0 -> Quad(
-            random.nextFloat() * 0.035f + 0.045f,
-            random.nextFloat() * 0.7f + 1.4f,
-            random.nextFloat() * 0.20f + 0.25f,
-            random.nextFloat() * 6f + 6f
-        )
-        1 -> Quad(
-            random.nextFloat() * 0.045f + 0.075f,
-            random.nextFloat() * 0.9f + 2.1f,
-            random.nextFloat() * 0.22f + 0.42f,
-            random.nextFloat() * 8f + 10f
-        )
-        else -> Quad(
-            random.nextFloat() * 0.055f + 0.115f,
-            random.nextFloat() * 0.9f + 2.9f,
-            random.nextFloat() * 0.20f + 0.62f,
-            random.nextFloat() * 10f + 14f
-        )
+    target.xFraction = random.nextFloat()
+    target.yFraction = initialYFraction
+    target.swaySpeed = random.nextFloat() * 1.1f + 0.7f
+    target.swayPhase = random.nextFloat() * (2f * PI.toFloat())
+    when (tier) {
+        0 -> {
+            target.speedPerSecond = random.nextFloat() * 0.035f + 0.045f
+            target.radiusDp = random.nextFloat() * 0.7f + 1.4f
+            target.baseAlpha = random.nextFloat() * 0.20f + 0.25f
+            target.swayAmplitudeDp = random.nextFloat() * 6f + 6f
+        }
+        1 -> {
+            target.speedPerSecond = random.nextFloat() * 0.045f + 0.075f
+            target.radiusDp = random.nextFloat() * 0.9f + 2.1f
+            target.baseAlpha = random.nextFloat() * 0.22f + 0.42f
+            target.swayAmplitudeDp = random.nextFloat() * 8f + 10f
+        }
+        else -> {
+            target.speedPerSecond = random.nextFloat() * 0.055f + 0.115f
+            target.radiusDp = random.nextFloat() * 0.9f + 2.9f
+            target.baseAlpha = random.nextFloat() * 0.20f + 0.62f
+            target.swayAmplitudeDp = random.nextFloat() * 10f + 14f
+        }
     }
-    return SnowflakeState(
-        xFraction = random.nextFloat(),
-        yFraction = initialYFraction,
-        speedPerSecond = speed,
-        radiusDp = radiusDp,
-        baseAlpha = alpha,
-        swayAmplitudeDp = swayAmp,
-        swaySpeed = random.nextFloat() * 1.1f + 0.7f,
-        swayPhase = random.nextFloat() * (2f * PI.toFloat())
-    )
 }
-
-private data class Quad(
-    val speed: Float,
-    val radiusDp: Float,
-    val alpha: Float,
-    val swayAmp: Float
-)
 
 @Composable
 fun FallingSnowOverlay(
     modifier: Modifier = Modifier,
     enabled: Boolean = true
 ) {
-    if (!enabled) return
+    if (!enabled || rememberReducedMotion()) return
 
-    val context = LocalContext.current
-    val reducedMotion = remember(context) {
-        try {
-            Settings.Global.getFloat(
-                context.contentResolver,
-                Settings.Global.ANIMATOR_DURATION_SCALE,
-                1f
-            ) == 0f
-        } catch (_: Exception) {
-            false
-        }
-    }
-    if (reducedMotion) return
-
-    val isDark = isSystemInDarkTheme()
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     val flakeBaseColor = if (isDark) {
-        Color.White
+        androidx.compose.ui.graphics.Color(0xFFF3F8FC)
     } else {
-        // Soft icy-blue tint so snow stays gently visible against light surfaces
-        Color(0xFF90B8DC)
+        // Soft frosty slate-blue so snow reads like winter frost on warm ivory light surfaces
+        androidx.compose.ui.graphics.Color(0xFF7A9BB0)
     }
     val glowTint = if (isDark) {
-        MaterialTheme.colorScheme.primaryContainer
+        androidx.compose.ui.graphics.Color(0xFFD6EEF8)
     } else {
-        Color(0xFFB3D4F0)
+        androidx.compose.ui.graphics.Color(0xFFBBD7E6)
     }
 
     val random = remember { Random(System.nanoTime()) }
     val snowflakes = remember {
         List(42) {
-            // Pre-distribute evenly + randomly across the full screen height on frame 1
+            // Stagger initial Y across viewport so frame 1 starts populated
             val staggeredY = (it.toFloat() / 42f + random.nextFloat() * (1f / 42f)) * 1.10f - 0.05f
-            randomSnowflake(random, staggeredY)
+            SnowflakeState().also { flake -> resetSnowflake(flake, random, staggeredY) }
         }
     }
 
     var frameTick by remember { mutableLongStateOf(0L) }
     val elapsedHolder = remember { FloatArray(1) }
 
-    LaunchedEffect(enabled) {
-        var lastNanos = 0L
-        while (true) {
-            withFrameNanos { nowNanos ->
-                if (lastNanos != 0L) {
-                    // Clamp dt so returning from background never teleports flakes
-                    val dt = ((nowNanos - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
-                    elapsedHolder[0] += dt
-                    for (flake in snowflakes) {
-                        flake.yFraction += flake.speedPerSecond * dt
-                        if (flake.yFraction > 1.06f) {
-                            // Respawn only this individual flake cleanly above the top edge
-                            val replacement = randomSnowflake(
-                                random,
-                                -0.04f - random.nextFloat() * 0.08f
-                            )
-                            flake.xFraction = replacement.xFraction
-                            flake.yFraction = replacement.yFraction
-                            flake.speedPerSecond = replacement.speedPerSecond
-                            flake.radiusDp = replacement.radiusDp
-                            flake.baseAlpha = replacement.baseAlpha
-                            flake.swayAmplitudeDp = replacement.swayAmplitudeDp
-                            flake.swaySpeed = replacement.swaySpeed
-                            flake.swayPhase = replacement.swayPhase
+    LaunchedEffect(enabled, lifecycleOwner) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            var lastNanos = 0L
+            while (true) {
+                withFrameNanos { nowNanos ->
+                    if (lastNanos != 0L) {
+                        // Clamp dt so returning from background never teleports flakes
+                        val dt = ((nowNanos - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
+                        elapsedHolder[0] += dt
+                        for (flake in snowflakes) {
+                            flake.yFraction += flake.speedPerSecond * dt
+                            if (flake.yFraction > 1.06f) {
+                                resetSnowflake(flake, random, -0.04f - random.nextFloat() * 0.08f)
+                            }
                         }
+                        frameTick = nowNanos
                     }
-                    frameTick = nowNanos
+                    lastNanos = nowNanos
                 }
-                lastNanos = nowNanos
             }
         }
     }
@@ -182,7 +146,6 @@ fun FallingSnowOverlay(
             val cx = (flake.xFraction * w) + swayPx
             val cy = yFrac * h
 
-            // Soft halo for foreground flakes
             if (flake.radiusDp >= 2.8f) {
                 drawCircle(
                     color = glowTint.copy(alpha = alpha * 0.25f),

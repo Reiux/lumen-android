@@ -119,7 +119,6 @@ fun LogViewerDialog(
 
     var selectedTab by remember { mutableIntStateOf(0) } // 0 = Activity, 1 = Problems, 2 = Raw
 
-    // Check for crash file off the Main thread
     var crashLogFile by remember { mutableStateOf<File?>(null) }
     var cachedCrashText by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(context) {
@@ -135,7 +134,6 @@ fun LogViewerDialog(
     }
     var showCrashReportDialog by remember { mutableStateOf(false) }
 
-    // Share / Report dialog
     var showShareReportDialog by remember { mutableStateOf(false) }
 
     val isCompactHeight = LocalConfiguration.current.screenHeightDp < 480
@@ -176,7 +174,6 @@ fun LogViewerDialog(
                             .fillMaxSize()
                             .padding(if (isCompactHeight) 12.dp else 16.dp)
                     ) {
-                // --- Top Header ---
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -232,7 +229,6 @@ fun LogViewerDialog(
 
                 Spacer(modifier = Modifier.height(if (isCompactHeight) 4.dp else 8.dp))
 
-                // Crash Banner if app crashed last time
                 if (crashLogFile != null) {
                     Surface(
                         modifier = Modifier
@@ -273,7 +269,6 @@ fun LogViewerDialog(
                     }
                 }
 
-                // Tabs: Activity, Problems, Raw
                 val problemCount = remember(allLogs) {
                     allLogs.count { it.level == LogLevel.WARN || it.level == LogLevel.ERROR || it.kind == LogKind.BLOCKED }
                 }
@@ -386,12 +381,10 @@ private fun ActivityTabContent(
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // "Why isn't my backup running?" Diagnostic Card
         item {
             BackupDiagnosticCheckCard(context, selectedAccount, settings)
         }
 
-        // Group activity logs by runId or session
         val runGroups = allLogs.filter { it.kind == LogKind.RUN_START || it.kind == LogKind.FILE_RESULT || it.kind == LogKind.RUN_SUMMARY || it.kind == LogKind.BLOCKED }
             .groupBy { it.runId ?: "Session Runs" }
 
