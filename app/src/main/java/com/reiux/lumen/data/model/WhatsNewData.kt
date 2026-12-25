@@ -77,7 +77,7 @@ object WhatsNewCatalog {
                     id = "v140_reliability_security",
                     title = "Reliability, Polish & Security Pass",
                     summary = "Background DB writes, safer updates and imports, cleaner Backup header, and synced Indonesian strings.",
-                    detail = "Moved queue database writes and staging cleanup off the main thread, auto-healed orphaned folder accounts on startup, fixed cold-start cancel and double-tap scan races, and stopped one missing album from aborting Album Sync. Hardened config imports, fail-closed APK SHA-256 and signature checks, and Google Sign-In WebView rules, refreshed the Backup header tag and stretchy wordmark, and synced English and Indonesian at 754 keys.",
+                    detail = "Moved queue database writes and staging cleanup off the main thread, recovered picked and burst uploads from their original path if a staged cache copy disappears, auto-healed orphaned folder accounts on startup, fixed cold-start cancel and double-tap scan races, and stopped one missing album from aborting Album Sync. Hardened config imports, fail-closed APK SHA-256 and signature checks, and Google Sign-In WebView rules, refreshed the Backup header tag and stretchy wordmark, and synced English and Indonesian at 754 keys.",
                     icon = Icons.Rounded.Security,
                     accent = WhatsNewAccent.TERTIARY
                 )
