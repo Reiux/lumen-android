@@ -97,16 +97,17 @@ class AccountRepository(
     fun importCredentialString(credential: String): Result<GoogleAccount> {
         return runCatching {
             val map = parseQueryString(credential.trim())
-            val email = map["Email"]?.trim()?.takeIf { it.isNotEmpty() }
+            val stripControl = Regex("[\\r\\n\\u0000]")
+            val email = map["Email"]?.replace(stripControl, "")?.trim()?.takeIf { it.isNotEmpty() }
                 ?: throw IllegalArgumentException("Missing Email in credential")
-            val token = map["Token"]?.trim()?.takeIf { it.isNotEmpty() }
+            val token = map["Token"]?.replace(stripControl, "")?.trim()?.takeIf { it.isNotEmpty() }
                 ?: throw IllegalArgumentException("Missing Token in credential")
-            val androidId = map["androidId"]?.trim() ?: ""
+            val androidId = map["androidId"]?.replace(stripControl, "")?.trim() ?: ""
 
             val sanitizedEntries = LinkedHashMap<String, String>()
             for ((rawKey, rawValue) in map) {
                 val canonicalKey = ALLOWED_CREDENTIAL_KEYS_BY_LOWER[rawKey.lowercase()] ?: continue
-                val cleanValue = rawValue.replace(Regex("[\\r\\n\\u0000]"), "").trim()
+                val cleanValue = rawValue.replace(stripControl, "").trim()
                 if (cleanValue.isNotEmpty()) {
                     sanitizedEntries[canonicalKey] = cleanValue
                 }

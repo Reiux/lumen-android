@@ -37,6 +37,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.FlightTakeoff
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -57,6 +58,7 @@ import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -539,7 +541,6 @@ fun FoldersScreen(
                     .padding(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(if (isTallViewport) 28.dp else 16.dp)
             ) {
-                // Left Pane: Title & Controls
                 Column(
                     modifier = Modifier
                         .weight(if (isTallViewport) 1f else 0.42f)
@@ -568,7 +569,6 @@ fun FoldersScreen(
                     Spacer(modifier = Modifier.height(16.dp))
                 }
 
-            // Right Pane: Folder Items List
             LazyColumn(
                 state = wideLazyListState,
                 modifier = Modifier
@@ -622,7 +622,6 @@ fun FoldersScreen(
             }
         }
     } else {
-        // Portrait Single Column
         LazyColumn(
             state = portraitLazyListState,
             modifier = Modifier
@@ -845,28 +844,47 @@ private fun FoldersActionControls(
     onAddFolder: () -> Unit,
     onOpenAlbumManager: () -> Unit
 ) {
-    Row(
+    val onOpenTripAlbum = LocalBackupPolicyCallbacks.current.onOpenTripAlbum
+    Column(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        ExpressiveButton(
-            onClick = onAddFolder,
-            modifier = Modifier.weight(1f),
-            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(stringResource(R.string.folders_btn_add), maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
+            ExpressiveButton(
+                onClick = onAddFolder,
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
+            ) {
+                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(stringResource(R.string.folders_btn_add), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
 
-        ExpressiveTonalButton(
-            onClick = onOpenAlbumManager,
-            modifier = Modifier.weight(1f),
-            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
-        ) {
-            Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(stringResource(R.string.btn_album_manager), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            ExpressiveTonalButton(
+                onClick = onOpenAlbumManager,
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
+            ) {
+                Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(stringResource(R.string.btn_album_manager), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        val verifiedEpochMs by com.reiux.lumen.util.TrustedClock.verifiedEpochMs.collectAsState()
+        val showHolidayEventAlbum = remember(verifiedEpochMs) { com.reiux.lumen.util.EasterEggsManager.isHolidayRecapWindow() }
+        if (showHolidayEventAlbum) {
+            ExpressiveTonalButton(
+                onClick = onOpenTripAlbum,
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+            ) {
+                Icon(Icons.Rounded.FlightTakeoff, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(stringResource(R.string.trip_album_title), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
     }
 }
@@ -879,8 +897,10 @@ private fun AlbumSyncStatusCard(
 ) {
     AnimatedVisibility(
         visible = albumSyncState !is AlbumSyncState.Idle,
-        enter = fadeIn(animationSpec = MaterialTheme.motionScheme.fastEffectsSpec()),
-        exit = fadeOut(animationSpec = MaterialTheme.motionScheme.fastEffectsSpec())
+        enter = fadeIn(animationSpec = MaterialTheme.motionScheme.fastEffectsSpec()) +
+            androidx.compose.animation.expandVertically(animationSpec = MaterialTheme.motionScheme.fastSpatialSpec()),
+        exit = fadeOut(animationSpec = MaterialTheme.motionScheme.fastEffectsSpec()) +
+            androidx.compose.animation.shrinkVertically(animationSpec = MaterialTheme.motionScheme.fastSpatialSpec())
     ) {
         when (albumSyncState) {
             is AlbumSyncState.Syncing -> {
@@ -929,7 +949,7 @@ private fun AlbumSyncStatusCard(
                                         } else {
                                             stringResource(R.string.album_sync_preparing)
                                         },
-                                        style = MaterialTheme.typography.bodySmall,
+                                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
@@ -1483,7 +1503,6 @@ private fun FolderRowItem(
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            // Row 1: Folder Icon (with optional Account badge), Folder Name, Switch, Edit, Delete
             val showAccountBadge = accountsCount > 1 && !folder.accountEmail.isNullOrBlank()
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1583,8 +1602,8 @@ private fun FolderRowItem(
                 }
             }
 
-            // Row 2: Media type chip, Subfolders chip, Auto-delete badge, and Album label
-            val showRow2 = mediaKind != null || folder.deleteAfterBackup || (folder.enabled && (folder.includeSubfolders || folder.targetAlbumMode != AlbumTargetMode.NONE))
+            val hasCustomFilter = folder.mediaFilter != com.reiux.lumen.data.model.FolderMediaFilter.ALL || folder.maxFileSizeMb > 0
+            val showRow2 = mediaKind != null || folder.deleteAfterBackup || hasCustomFilter || (folder.enabled && (folder.includeSubfolders || folder.targetAlbumMode != AlbumTargetMode.NONE))
             if (showRow2) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1638,6 +1657,32 @@ private fun FolderRowItem(
                                     maxLines = 1
                                 )
                             }
+                        }
+                    }
+
+                    if (hasCustomFilter) {
+                        val filterParts = buildList {
+                            when (folder.mediaFilter) {
+                                com.reiux.lumen.data.model.FolderMediaFilter.PHOTOS_ONLY -> add(stringResource(R.string.folder_filter_photos))
+                                com.reiux.lumen.data.model.FolderMediaFilter.VIDEOS_ONLY -> add(stringResource(R.string.folder_filter_videos))
+                                com.reiux.lumen.data.model.FolderMediaFilter.ALL -> Unit
+                            }
+                            if (folder.maxFileSizeMb > 0) {
+                                add("≤${folder.maxFileSizeMb} MB")
+                            }
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer
+                        ) {
+                            Text(
+                                text = filterParts.joinToString(" · "),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
                         }
                     }
 
@@ -1702,7 +1747,6 @@ private fun FolderRowItem(
                 }
             }
 
-            // Row 3: Path (small, ellipsize)
             Text(
                 text = folder.path,
                 style = MaterialTheme.typography.bodySmall,

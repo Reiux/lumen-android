@@ -254,7 +254,6 @@ fun AlbumsScreen(
                         Column(
                             modifier = Modifier.fillMaxSize()
                         ) {
-                            // Account Filter Chips (if accounts.size > 1)
                             if (accounts.size > 1) {
                                 AlbumsFilterRow(
                                     accounts = accounts,
@@ -264,7 +263,6 @@ fun AlbumsScreen(
                             }
 
                             if (filteredAlbums.isEmpty()) {
-                                // M3E Centered Empty State
                                 Column(
                                     modifier = Modifier
                                         .fillMaxSize()
@@ -300,7 +298,6 @@ fun AlbumsScreen(
         }
     }
 
-    // Confirmation Dialog for Album Deletion
     if (albumToDelete != null) {
         val target = albumToDelete!!
 
@@ -324,7 +321,6 @@ fun AlbumsScreen(
         }
     }
 
-    // Rename / Edit Album Dialog
     if (albumToRename != null) {
         val target = albumToRename!!
         var newNickname by rememberSaveable(target.accountEmail, target.mediaKey, target.title) { mutableStateOf(target.title) }
@@ -385,7 +381,6 @@ fun AlbumsScreen(
         }
     }
 
-    // Add Album Modal Bottom Sheet
     if (showAddSheet) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         var selectedSegment by rememberSaveable { mutableIntStateOf(0) } // 0 = Paste Link/Key, 1 = Create New
@@ -473,7 +468,6 @@ fun AlbumsScreen(
                     color = MaterialTheme.colorScheme.onSurface
                 )
 
-                // M3E Connected Toggle Button Group
                 val segmentHaptic = LocalHapticFeedback.current
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -513,7 +507,6 @@ fun AlbumsScreen(
                     }
                 }
 
-                // Step 7: AccountPickerRow under title (hidden for one account)
                 if (accounts.size > 1) {
                     AccountPickerRow(
                         accounts = accounts,
@@ -622,7 +615,6 @@ fun AlbumsScreen(
             }
         }
 
-        // Bouncy M3E Instruction Popup Dialog
         if (showHelpDialog) {
             com.reiux.lumen.ui.components.FindAlbumLinkHelpDialog(onDismiss = { showHelpDialog = false })
         }
@@ -853,7 +845,6 @@ private fun AlbumsListColumn(
                         )
                     }
 
-                    // Account Avatar or "No account" badge
                     if (album.accountEmail.isNullOrBlank()) {
                         Surface(
                             shape = RoundedCornerShape(50),
@@ -874,7 +865,6 @@ private fun AlbumsListColumn(
                         Spacer(modifier = Modifier.width(6.dp))
                     }
 
-                    // Single Overflow Menu Button
                     Box {
                         ExpressiveIconButton(
                             onClick = { menuExpanded = true },

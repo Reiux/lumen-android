@@ -26,17 +26,18 @@ fun ExpressiveSwitch(
     modifier: Modifier = Modifier,
     enabled: Boolean = true
 ) {
+    val reducedMotion = rememberReducedMotion()
     val spatialSpec = MaterialTheme.motionScheme.fastSpatialSpec<Float>()
     val effectsSpec = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
 
     val iconRotation by animateFloatAsState(
-        targetValue = if (checked) 0f else -90f,
+        targetValue = if (reducedMotion || checked) 0f else -90f,
         animationSpec = spatialSpec,
         label = "switchIconRotation"
     )
 
     val iconScale by animateFloatAsState(
-        targetValue = if (checked) 1f else 0.85f,
+        targetValue = if (reducedMotion || checked) 1f else 0.90f,
         animationSpec = spatialSpec,
         label = "switchIconScale"
     )

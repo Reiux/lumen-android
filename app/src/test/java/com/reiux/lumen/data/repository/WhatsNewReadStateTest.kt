@@ -107,19 +107,19 @@ class WhatsNewReadStateTest {
     }
 
     @Test
-    fun releasesCatalogCoversFrom136DownTo100With17Releases() {
+    fun releasesCatalogCoversFrom140DownTo100With18Releases() {
         val versions = WhatsNewCatalog.releases.map { it.version }
         assertEquals(
             listOf(
-                "1.3.6", "1.3.5", "1.3.4", "1.3.3", "1.3.2", "1.3.1", "1.3.0",
+                "1.4.0", "1.3.6", "1.3.5", "1.3.4", "1.3.3", "1.3.2", "1.3.1", "1.3.0",
                 "1.2.1", "1.2.0",
                 "1.1.4", "1.1.3", "1.1.2", "1.1.1", "1.1.0",
                 "1.0.2", "1.0.1", "1.0.0"
             ),
             versions
         )
-        assertEquals(17, WhatsNewCatalog.releases.size)
-        assertEquals("1.3.6", WhatsNewCatalog.releases.first().version)
+        assertEquals(18, WhatsNewCatalog.releases.size)
+        assertEquals("1.4.0", WhatsNewCatalog.releases.first().version)
         assertEquals("1.0.0", WhatsNewCatalog.releases.last().version)
     }
 

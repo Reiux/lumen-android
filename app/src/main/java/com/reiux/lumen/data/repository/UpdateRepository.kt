@@ -112,7 +112,12 @@ class UpdateRepository(
                 }
             }
 
-            val hasUpdate = downloadUrl.isNotEmpty() && isNewerVersion(currentVersion, latestVersion)
+            if (selectedAsset != null && downloadUrl.isNotEmpty() && resolvedSha256 == null) {
+                LumenLogger.w("Updater") { "Refusing update without verified SHA-256 digest for $latestVersion" }
+            }
+            val hasUpdate = downloadUrl.isNotEmpty() &&
+                !resolvedSha256.isNullOrBlank() &&
+                isNewerVersion(currentVersion, latestVersion)
 
             LumenLogger.i("Updater") { "Update check complete. Latest: $latestVersion, Current: $currentVersion, HasUpdate: $hasUpdate" }
 
@@ -191,7 +196,12 @@ class UpdateRepository(
                 expectedSha256ByUrl.remove(downloadUrl)
             }
         }
-        val hasUpdate = downloadUrl.isNotEmpty() && isNewerVersion(currentVersion, latestVersion)
+        if (downloadUrl.isNotEmpty() && resolvedSha256 == null) {
+            LumenLogger.w("Updater") { "Refusing fallback update without verified SHA-256 digest for $latestVersion" }
+        }
+        val hasUpdate = downloadUrl.isNotEmpty() &&
+            !resolvedSha256.isNullOrBlank() &&
+            isNewerVersion(currentVersion, latestVersion)
 
         LumenLogger.i("Updater") {
             "Web fallback update check complete. Latest: $latestVersion, Current: $currentVersion, HasUpdate: $hasUpdate"
@@ -274,6 +284,9 @@ class UpdateRepository(
         } else {
             expectedSha256ByUrl[url]
         }
+        if (expectedSha256.isNullOrBlank() || !isValidSha256Hex(expectedSha256)) {
+            throw SecurityException("Missing expected SHA-256 digest for update APK")
+        }
         val parentDir = destFile.parentFile?.apply { mkdirs() }
         val tempFile = if (parentDir != null) {
             File(parentDir, "${destFile.name}.part")
@@ -346,12 +359,10 @@ class UpdateRepository(
                             throw IOException("Downloaded update APK is empty")
                         }
 
-                        if (!expectedSha256.isNullOrBlank()) {
-                            val actualSha256 = sha256Digest.digest().joinToString("") { "%02x".format(it) }
-                            if (!actualSha256.equals(expectedSha256, ignoreCase = true)) {
-                                tempFile.delete()
-                                throw SecurityException("APK SHA-256 digest mismatch")
-                            }
+                        val actualSha256 = sha256Digest.digest().joinToString("") { "%02x".format(it) }
+                        if (!actualSha256.equals(expectedSha256, ignoreCase = true)) {
+                            tempFile.delete()
+                            throw SecurityException("APK SHA-256 digest mismatch")
                         }
                     }
                 }
@@ -395,7 +406,6 @@ class UpdateRepository(
         Companion.isNewerVersion(current, latest)
 
     companion object {
-        /** How often the background worker polls GitHub for a new release. */
         const val BACKGROUND_CHECK_INTERVAL_HOURS = 4L
         const val UPDATE_DISMISS_SNOOZE_MILLIS = 24L * 60 * 60 * 1000
         const val MAX_RELEASE_JSON_BYTES = 2 * 1024 * 1024
@@ -419,6 +429,7 @@ class UpdateRepository(
             "release-assets.githubusercontent.com"
         )
         private val SHA256_HEX_REGEX = Regex("^[0-9a-fA-F]{64}$")
+        private val SAFE_TAG_REGEX = Regex("^[A-Za-z0-9._-]{1,64}$")
         private val expectedSha256ByUrl = ConcurrentHashMap<String, String>()
 
         internal fun isValidSha256Hex(value: String): Boolean = SHA256_HEX_REGEX.matches(value.trim())
@@ -441,7 +452,7 @@ class UpdateRepository(
             val encodedPath = resolved.encodedPath
             if (!encodedPath.startsWith(ALLOWED_RELEASE_TAG_PATH_PREFIX)) return null
             val rawTag = encodedPath.removePrefix(ALLOWED_RELEASE_TAG_PATH_PREFIX).trim()
-            if (rawTag.isEmpty() || rawTag.contains('/') || rawTag.contains('\\') || rawTag.contains("..")) {
+            if (rawTag.isEmpty() || !SAFE_TAG_REGEX.matches(rawTag)) {
                 return null
             }
             return rawTag

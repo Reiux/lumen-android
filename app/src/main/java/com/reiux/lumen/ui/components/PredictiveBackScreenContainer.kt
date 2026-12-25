@@ -69,9 +69,7 @@ import kotlinx.coroutines.launch
 
 val LocalBlurEffectsEnabled = compositionLocalOf { true }
 
-/**
- * Applies native hardware Gaussian blur behind Dialogs and ModalBottomSheets on Android 12+ (API 31+).
- */
+/** Applies native window blur behind Dialogs/Sheets on API 31+. */
 @Composable
 fun DialogBlurEffect(
     enabled: Boolean = LocalBlurEffectsEnabled.current,
@@ -120,20 +118,7 @@ fun DialogBlurEffect(
     }
 }
 
-/**
- * Wraps full-screen overlay screens (such as Album Manager and About screen) to provide
- * the Android Predictive Back gesture with a centered card-switch animation.
- *
- * During interactive back swipe:
- * - Shrinks deeper down to ~0.68 at the screen center (leaving generous space around the card)
- * - Retains smooth curved corners (32dp) matching the device bezel
- *
- * When committed:
- * - Card drops back into depth (scale 0.50, alpha 0), allowing the destination screen underneath to surface
- *
- * When cancelled:
- * - Springs smoothly back to full-screen resting state (scale=1, alpha=1)
- */
+/** Full-screen overlay wrapper with predictive-back scale (1.0 -> 0.68, commit -> 0.50) and 32dp clip. */
 @Composable
 fun PredictiveBackScreenContainer(
     enabled: Boolean,
@@ -165,9 +150,8 @@ fun PredictiveBackScreenContainer(
     PredictiveBackHandler(enabled = enabled) { progressFlow: Flow<BackEventCompat> ->
         try {
             progressFlow.collect { backEvent ->
-                val progress = backEvent.progress // 0.0 to 1.0
+                val progress = backEvent.progress
 
-                // Shrinks deeper down to ~0.68 at the center
                 val targetScale = 1f - (progress * 0.32f)
 
                 scale.snapTo(targetScale)
@@ -176,7 +160,6 @@ fun PredictiveBackScreenContainer(
                 onProgressUpdate(progress)
             }
 
-            // Card-switch release: current card drops deep into 0.50 scale depth while destination surfaces
             coroutineScope {
                 if (reducedMotion) {
                     launch { alpha.animateTo(0f, fastEffectsSpec) }
@@ -190,7 +173,6 @@ fun PredictiveBackScreenContainer(
             onProgressUpdate(0f)
             onDismiss()
         } catch (e: CancellationException) {
-            // User cancelled gesture: spring back smoothly to resting position
             coroutineScope {
                 if (reducedMotion) {
                     launch { scale.snapTo(1f) }
@@ -207,7 +189,6 @@ fun PredictiveBackScreenContainer(
     }
 
     Box(modifier = modifier.fillMaxSize()) {
-        // Backdrop dimming behind the active window
         if (backdropAlpha.value > 0f) {
             Box(
                 modifier = Modifier
@@ -216,7 +197,6 @@ fun PredictiveBackScreenContainer(
             )
         }
 
-        // Active card going back with depth elevation
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -237,9 +217,7 @@ fun PredictiveBackScreenContainer(
     }
 }
 
-/**
- * Stateful controller for dialog predictive back and M3E entrance/snappy exit animations.
- */
+/** Controller for dialog predictive-back and entrance/exit animations. */
 class PredictiveBackDialogState(
     private val onDismiss: () -> Unit,
     initialScale: Float = 0.88f
@@ -312,7 +290,6 @@ class PredictiveBackDialogState(
                     try {
                         progressFlow.collect { backEvent ->
                             val progress = backEvent.progress
-                            // Inward scale shrink while keeping dialog solid during swipe
                             scale.snapTo(1f - (progress * 0.20f))
                             alpha.snapTo(1f)
                         }
@@ -333,7 +310,6 @@ class PredictiveBackDialogState(
                             }
                         } catch (_: Throwable) {}
 
-                        // Expressive spatial scale + critically damped opacity dismiss
                         coroutineScope {
                             if (reducedMotion) {
                                 launch { alpha.animateTo(0f, fastEffectsSpec) }
@@ -405,9 +381,7 @@ enum class TabletopDialogPlacement {
     TOP_HALF
 }
 
-/**
- * Drop-in replacement for Material 3 AlertDialog with original M3E spring entrance and Predictive Back support.
- */
+/** AlertDialog replacement with spring entrance and predictive back. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PredictiveAlertDialog(
@@ -606,10 +580,7 @@ fun PredictiveAlertDialog(
     }
 }
 
-/**
- * Container for custom Dialog implementations (like GoogleSignInWebViewDialog and LogViewerDialog)
- * to provide M3E spring entrance, blur, and predictive back scaling and fading.
- */
+/** Custom Dialog wrapper adding spring entrance, API 31+ blur, and predictive back. */
 @Composable
 fun PredictiveBackDialogContainer(
     onDismiss: () -> Unit,
@@ -648,20 +619,4 @@ fun PredictiveBackDialogContainer(
         state.Handler(enabled = dismissOnBackPress)
         content()
     }
-}
-
-/**
- * Legacy compatibility helper.
- */
-@Composable
-fun rememberPredictiveBackDialogModifier(
-    enabled: Boolean = true,
-    initialScale: Float = 0.88f,
-    onDismiss: () -> Unit
-): Modifier {
-    val currentOnDismiss by rememberUpdatedState(onDismiss)
-    val reducedMotion = rememberReducedMotion()
-    val state = remember { PredictiveBackDialogState({ currentOnDismiss() }, initialScale = if (reducedMotion) 1f else initialScale) }
-    state.Handler(enabled = enabled)
-    return state.modifier
 }

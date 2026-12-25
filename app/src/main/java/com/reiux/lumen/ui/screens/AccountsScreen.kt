@@ -409,7 +409,6 @@ fun AccountsScreen(
                     .padding(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(if (isTallViewport) 28.dp else 16.dp)
             ) {
-                // Left Pane: Active Account & Add Action
                 val leftScrollState = rememberScrollState()
                 Column(
                     modifier = Modifier
@@ -464,7 +463,6 @@ fun AccountsScreen(
                     Spacer(modifier = Modifier.height(24.dp))
                 }
 
-                // Right Pane: Other Connected Accounts List
                 Column(
                     modifier = Modifier
                         .weight(if (isTallViewport) 1f else 0.52f)
@@ -519,7 +517,6 @@ fun AccountsScreen(
                 }
             }
         } else {
-            // Single Column Layout
             LazyColumn(
                 state = portraitLazyListState,
                 modifier = Modifier

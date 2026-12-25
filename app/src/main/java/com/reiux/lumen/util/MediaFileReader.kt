@@ -60,13 +60,51 @@ data class LocalMediaFolder(
 object MediaFileReader {
     private const val TAG = "MediaFileReader"
 
-    const val MAX_STAGED_FILE_BYTES = 1024L * 1024L * 1024L // 1 GiB per staged file
-    const val MAX_TOTAL_STAGING_BYTES = 1536L * 1024L * 1024L // 1.5 GiB staging cap
-    const val MIN_FREE_SPACE_RESERVE_BYTES = 256L * 1024L * 1024L // 256 MiB disk reserve
-    const val MAX_AVATAR_BYTES = 10L * 1024L * 1024L // 10 MiB avatar cap
+    const val MAX_STAGED_FILE_BYTES = 1024L * 1024L * 1024L // 1 GiB
+    const val MAX_TOTAL_STAGING_BYTES = 1536L * 1024L * 1024L // 1.5 GiB
+    const val MIN_FREE_SPACE_RESERVE_BYTES = 256L * 1024L * 1024L // 256 MiB
+    const val MAX_AVATAR_BYTES = 10L * 1024L * 1024L // 10 MiB
 
     private val stagingLock = Any()
     private val activeStagingDirs = ConcurrentHashMap.newKeySet<String>()
+    private val reservedStagingBytes = HashMap<String, Long>()
+
+    private data class StagingReservationRequest(
+        val dirKey: String,
+        val stagingRoot: File,
+        val requiredBytes: Long,
+        val maxFileBytes: Long,
+        val maxTotalStagingBytes: Long,
+        val minFreeReserveBytes: Long
+    )
+
+    private fun reserveStagingBudgetLocked(req: StagingReservationRequest): Long {
+        val otherReserved = reservedStagingBytes.entries
+            .filter { it.key != req.dirKey }
+            .sumOf { it.value }
+        val effectiveTotalCap = (req.maxTotalStagingBytes - otherReserved).coerceAtLeast(0L)
+        val remaining = enforceStagingBudget(
+            stagingRoot = req.stagingRoot,
+            requiredAdditionalBytes = req.requiredBytes,
+            maxTotalStagingBytes = effectiveTotalCap,
+            minFreeReserveBytes = req.minFreeReserveBytes,
+            protectedPaths = activeStagingDirs.toSet()
+        )
+        val effectiveMax = minOf(req.maxFileBytes, remaining)
+        if (effectiveMax > 0L && req.requiredBytes <= effectiveMax) {
+            val reservation = if (req.requiredBytes > 0L) req.requiredBytes else effectiveMax
+            reservedStagingBytes[req.dirKey] = reservation
+        } else {
+            reservedStagingBytes.remove(req.dirKey)
+        }
+        return effectiveMax
+    }
+
+    private fun releaseStagingReservation(dirKey: String) {
+        synchronized(stagingLock) {
+            reservedStagingBytes.remove(dirKey)
+        }
+    }
 
     private val supportedExts = setOf(
         "jpg", "jpeg", "png", "webp", "gif", "heic", "heif", "dng", "cr2", "nef", "arw",
@@ -76,7 +114,7 @@ object MediaFileReader {
     private fun isSymbolicLink(file: File): Boolean = try {
         Files.isSymbolicLink(file.toPath())
     } catch (_: Exception) {
-        false
+        true
     }
 
     private fun canonicalTrimmed(file: File): String = try {
@@ -214,16 +252,18 @@ object MediaFileReader {
         var tempFile: File? = null
         return try {
             input.use { stream ->
-                val remainingBudget = synchronized(stagingLock) {
-                    enforceStagingBudget(
-                        stagingRoot = stagingRoot,
-                        requiredAdditionalBytes = 0L,
-                        maxTotalStagingBytes = maxTotalStagingBytes,
-                        minFreeReserveBytes = minFreeReserveBytes,
-                        protectedPaths = activeStagingDirs.toSet()
+                val effectiveMax = synchronized(stagingLock) {
+                    reserveStagingBudgetLocked(
+                        StagingReservationRequest(
+                            dirKey = dirKey,
+                            stagingRoot = stagingRoot,
+                            requiredBytes = 0L,
+                            maxFileBytes = maxFileBytes,
+                            maxTotalStagingBytes = maxTotalStagingBytes,
+                            minFreeReserveBytes = minFreeReserveBytes
+                        )
                     )
                 }
-                val effectiveMax = minOf(maxFileBytes, remainingBudget)
                 if (effectiveMax <= 0L) {
                     try { uniqueStagingDir.deleteRecursively() } catch (_: Exception) {}
                     return null
@@ -247,6 +287,7 @@ object MediaFileReader {
             try { LumenLogger.w(TAG) { "Failed staging bounded stream for '$fileName': ${t.message}" } } catch (_: Throwable) {}
             null
         } finally {
+            releaseStagingReservation(dirKey)
             activeStagingDirs.remove(dirKey)
         }
     }
@@ -269,7 +310,6 @@ object MediaFileReader {
             val rootDir = File(folder.path)
             val rootCanonical = canonicalTrimmed(rootDir)
 
-            // 1. Fast Path: MediaStore Query
             val mediaStoreResults = queryMediaStoreForFolder(context, folder)
             var mediaStoreCountedFolder = false
             if (mediaStoreResults != null && mediaStoreResults.isNotEmpty()) {
@@ -279,6 +319,7 @@ object MediaFileReader {
                 for (scanned in mediaStoreResults) {
                     currentCoroutineContext().ensureActive()
                     if (isSymbolicLink(scanned.file)) continue
+                    if (!FolderFilterMatcher.matches(scanned.file.name, scanned.size, folder)) continue
                     val canonical = canonicalTrimmed(scanned.file)
                     if (canonical != rootCanonical && !canonical.startsWith("$rootCanonical/")) continue
                     if (processedFilePaths.add(canonical)) {
@@ -300,7 +341,6 @@ object MediaFileReader {
                 }
             }
 
-            // 2. Iterative Filesystem Walk (picks up unindexed files or acts as full fallback)
             LumenLogger.d(TAG) { "Filesystem walk for '${folder.displayName}' (includeSubfolders=${folder.includeSubfolders})" }
             if (!rootDir.exists() || !rootDir.isDirectory || isSymbolicLink(rootDir)) continue
 
@@ -349,7 +389,7 @@ object MediaFileReader {
                             ext in supportedExts
                         ) {
                             val size = f.length()
-                            if (size > 0L) {
+                            if (size > 0L && FolderFilterMatcher.matches(name, size, folder)) {
                                 val canonical = canonicalTrimmed(f)
                                 if ((canonical == rootCanonical || canonical.startsWith("$rootCanonical/")) &&
                                     processedFilePaths.add(canonical)
@@ -405,18 +445,12 @@ object MediaFileReader {
             else -> ""
         }
 
-        val pathEscaped = folderPath
-            .trimEnd('/')
-            .replace("\\", "\\\\")
-            .replace("%", "\\%")
-            .replace("_", "\\_")
-            .replace("'", "''")
-
-        val selection = if (folder.includeSubfolders) {
-            "(${MediaStore.MediaColumns.DATA} LIKE '$pathEscaped/%' ESCAPE '\\')$pendingFilter"
-        } else {
-            "(${MediaStore.MediaColumns.DATA} LIKE '$pathEscaped/%' ESCAPE '\\' AND ${MediaStore.MediaColumns.DATA} NOT LIKE '$pathEscaped/%/%' ESCAPE '\\')$pendingFilter"
-        }
+        if (folderPath.contains('\u0000')) return null
+        val (selection, selectionArgs) = buildMediaStoreFolderSelection(
+            folderPath = folderPath,
+            includeSubfolders = folder.includeSubfolders,
+            pendingFilter = pendingFilter
+        )
 
         val list = mutableListOf<ScannedFile>()
 
@@ -426,7 +460,7 @@ object MediaFileReader {
                 MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
                 projection,
                 selection,
-                null,
+                selectionArgs,
                 null
             )?.use { cursor ->
                 val dataIdx = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DATA)
@@ -455,7 +489,7 @@ object MediaFileReader {
                 MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
                 projection,
                 selection,
-                null,
+                selectionArgs,
                 null
             )?.use { cursor ->
                 val dataIdx = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DATA)
@@ -489,33 +523,68 @@ object MediaFileReader {
         }
     }
 
-    fun getReadableFile(context: Context, filePath: String, preferredFileName: String? = null): File? {
-        val targetFile = File(filePath)
-
-        try {
-            if (targetFile.exists() && targetFile.isFile) {
-                FileInputStream(targetFile).use {
-                    return targetFile
-                }
-            }
-        } catch (_: Exception) {}
-
-        try {
-            val canonical = targetFile.canonicalFile
-            if (canonical.exists() && canonical.isFile) {
-                FileInputStream(canonical).use {
-                    return canonical
-                }
-            }
-        } catch (_: Exception) {}
-
-        val resolvedName = preferredFileName ?: targetFile.name
-        val staged = stageFromMediaStoreOrUri(context, filePath, resolvedName)
-        if (staged != null && staged.exists() && staged.length() > 0) {
-            return staged
+    internal fun buildMediaStoreFolderSelection(
+        folderPath: String,
+        includeSubfolders: Boolean,
+        pendingFilter: String
+    ): Pair<String, Array<String>> {
+        val likeEscaped = folderPath
+            .trimEnd('/')
+            .replace("\\", "\\\\")
+            .replace("%", "\\%")
+            .replace("_", "\\_")
+        return if (includeSubfolders) {
+            "(${MediaStore.MediaColumns.DATA} LIKE ? ESCAPE '\\')$pendingFilter" to arrayOf("$likeEscaped/%")
+        } else {
+            "(${MediaStore.MediaColumns.DATA} LIKE ? ESCAPE '\\' AND ${MediaStore.MediaColumns.DATA} NOT LIKE ? ESCAPE '\\')$pendingFilter" to
+                arrayOf("$likeEscaped/%", "$likeEscaped/%/%")
         }
+    }
 
-        return null
+    internal fun isAllowedDirectReadableFile(context: Context, file: File): Boolean {
+        if (isSymbolicLink(file)) return false
+        val canonicalPath = try { file.canonicalPath.trimEnd('/') } catch (_: Exception) { return false }
+        val stagingCanon = try { File(context.cacheDir, "staging").canonicalPath.trimEnd('/') } catch (_: Exception) { null }
+        if (stagingCanon != null && canonicalPath.startsWith("$stagingCanon/")) return true
+        val blockedPrefixes = buildList {
+            try { context.applicationInfo?.dataDir?.let { add(File(it).canonicalPath.trimEnd('/')) } } catch (_: Exception) {}
+            try { context.filesDir?.let { add(it.canonicalPath.trimEnd('/')) } } catch (_: Exception) {}
+            try { context.cacheDir?.let { add(it.canonicalPath.trimEnd('/')) } } catch (_: Exception) {}
+            add("/data/data")
+            add("/data/user")
+            add("/data/user_de")
+        }
+        return blockedPrefixes.none { prefix ->
+            prefix.isNotEmpty() && (canonicalPath == prefix || canonicalPath.startsWith("$prefix/"))
+        }
+    }
+
+    private fun tryOpenDirectFile(context: Context, candidate: File): File? {
+        if (!isAllowedDirectReadableFile(context, candidate)) return null
+        return try {
+            if (candidate.exists() && candidate.isFile) {
+                FileInputStream(candidate).use { candidate }
+            } else {
+                null
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun resolveDirectReadableFile(context: Context, filePath: String): File? {
+        if (filePath.startsWith("content://", ignoreCase = true)) return null
+        val targetFile = File(filePath)
+        tryOpenDirectFile(context, targetFile)?.let { return it }
+        val canonical = try { targetFile.canonicalFile } catch (_: Exception) { return null }
+        return tryOpenDirectFile(context, canonical)
+    }
+
+    fun getReadableFile(context: Context, filePath: String, preferredFileName: String? = null): File? {
+        resolveDirectReadableFile(context, filePath)?.let { return it }
+        val resolvedName = preferredFileName ?: File(filePath).name
+        val staged = stageFromMediaStoreOrUri(context, filePath, resolvedName)
+        return staged?.takeIf { it.exists() && it.length() > 0 }
     }
 
     fun hasMediaLocationPermission(context: Context): Boolean {
@@ -535,12 +604,14 @@ object MediaFileReader {
 
     internal fun isLocalPhotoPickerPath(path: String?): Boolean {
         val p = path?.lowercase() ?: return false
-        if (!p.contains("picker")) return false
         // Local Android Photo Picker URIs use /picker/<user>/com.android.providers.media.local/media/<id>
         // or /picker/<user>/com.android.providers.media.photopicker/media/<id> or /picker_get_content/<user>/com.android.providers.media.local/media/<id>.
         // Reject cloud/third-party picker provider segments (e.g. com.google.android.apps.photos.cloudpicker).
-        return p.contains("com.android.providers.media.")
+        return LOCAL_PHOTO_PICKER_PATH_REGEX.matches(p)
     }
+
+    private val LOCAL_PHOTO_PICKER_PATH_REGEX =
+        Regex("^/picker(?:_get_content)?/\\d+/com\\.android\\.providers\\.media\\.(?:local|photopicker)/media/\\d+$")
 
     internal fun isDirectMediaStoreContentUri(scheme: String?, authority: String?, path: String?): Boolean {
         return scheme.equals("content", ignoreCase = true) &&
@@ -635,34 +706,27 @@ object MediaFileReader {
     }
 
     fun openInputStream(context: Context, filePath: String): InputStream? {
-        val file = File(filePath)
-        try {
-            if (file.exists() && file.isFile) {
-                return FileInputStream(file)
-            }
-        } catch (_: Exception) {}
-
-        try {
-            val canonical = file.canonicalFile
-            if (canonical.exists() && canonical.isFile) {
-                return FileInputStream(canonical)
-            }
-        } catch (_: Exception) {}
-
-        if (filePath.startsWith("content://")) {
+        resolveDirectReadableFile(context, filePath)?.let { directFile ->
             try {
-                return openOriginalInputStream(context, Uri.parse(filePath))
+                return FileInputStream(directFile)
             } catch (_: Exception) {}
         }
 
-        val contentUri = resolveToMediaStoreUri(context, filePath)
-        if (contentUri != null) {
+        val uri = if (filePath.startsWith("content://", ignoreCase = true)) {
             try {
-                return openOriginalInputStream(context, contentUri)
-            } catch (_: Exception) {}
-        }
+                Uri.parse(filePath).takeUnless { isBlockedAuthority(context, it.authority) }
+            } catch (_: Exception) {
+                null
+            }
+        } else {
+            resolveToMediaStoreUri(context, filePath)
+        } ?: return null
 
-        return null
+        return try {
+            openOriginalInputStream(context, uri)
+        } catch (_: Exception) {
+            null
+        }
     }
 
     fun sanitizeFileName(candidate: String?): String? {
@@ -990,7 +1054,6 @@ object MediaFileReader {
                 }
             } catch (_: Exception) {}
 
-            // Check if this is a picker URI and attempt to resolve real MediaStore name
             if (uri.authority.equals(MediaStore.AUTHORITY, ignoreCase = true) && isLocalPhotoPickerPath(uri.path)) {
                 val pickerResolved = resolveRealNameFromPickerUriDetails(context, uri)
                 if (pickerResolved != null) {
@@ -1023,7 +1086,6 @@ object MediaFileReader {
             }
         }
 
-        // (3) Fallback: uri.lastPathSegment + MimeTypeMap extension
         var lastSegment: String? = null
         try {
             lastSegment = uri.lastPathSegment
@@ -1189,8 +1251,8 @@ object MediaFileReader {
         fileName: String,
         occurrenceIndex: Int = 0
     ): File? {
-        val sourceUri = if (filePath.startsWith("content://")) {
-            Uri.parse(filePath)
+        val sourceUri = if (filePath.startsWith("content://", ignoreCase = true)) {
+            Uri.parse(filePath).takeUnless { isBlockedAuthority(context, it.authority) } ?: return null
         } else {
             resolveToMediaStoreUri(context, filePath)
         }
@@ -1210,16 +1272,18 @@ object MediaFileReader {
         val dirKey = canonicalTrimmed(uniqueStagingDir)
         activeStagingDirs.add(dirKey)
         return try {
-            val remainingBudget = synchronized(stagingLock) {
-                enforceStagingBudget(
-                    stagingRoot = stagingRoot,
-                    requiredAdditionalBytes = declaredSize ?: 0L,
-                    maxTotalStagingBytes = MAX_TOTAL_STAGING_BYTES,
-                    minFreeReserveBytes = MIN_FREE_SPACE_RESERVE_BYTES,
-                    protectedPaths = activeStagingDirs.toSet()
+            val effectiveMax = synchronized(stagingLock) {
+                reserveStagingBudgetLocked(
+                    StagingReservationRequest(
+                        dirKey = dirKey,
+                        stagingRoot = stagingRoot,
+                        requiredBytes = declaredSize ?: 0L,
+                        maxFileBytes = MAX_STAGED_FILE_BYTES,
+                        maxTotalStagingBytes = MAX_TOTAL_STAGING_BYTES,
+                        minFreeReserveBytes = MIN_FREE_SPACE_RESERVE_BYTES
+                    )
                 )
             }
-            val effectiveMax = minOf(MAX_STAGED_FILE_BYTES, remainingBudget)
             if (effectiveMax <= 0L || (declaredSize != null && declaredSize > effectiveMax)) {
                 try { uniqueStagingDir.deleteRecursively() } catch (_: Exception) {}
                 return null
@@ -1259,6 +1323,7 @@ object MediaFileReader {
             Log.w(TAG, "Failed staging media $filePath: ${t.message}")
             null
         } finally {
+            releaseStagingReservation(dirKey)
             activeStagingDirs.remove(dirKey)
         }
     }
@@ -1266,25 +1331,41 @@ object MediaFileReader {
     @JvmOverloads
     fun cleanupStaleStagingOnStartup(
         context: Context,
-        olderThanMillis: Long = System.currentTimeMillis() - 60L * 60L * 1000L
+        olderThanMillis: Long = System.currentTimeMillis() - 60L * 60L * 1000L,
+        protectedPaths: Set<String> = emptySet()
     ) {
         synchronized(stagingLock) {
-            try {
-                val stagingRoot = File(context.cacheDir, "staging")
-                if (!stagingRoot.exists() || !stagingRoot.isDirectory) return
-                val entries = stagingRoot.listFiles() ?: return
-                val activeSnapshot = activeStagingDirs.toSet()
-                for (entry in entries) {
-                    try {
-                        val canon = entry.canonicalPath
-                        val canonTrimmed = canonicalTrimmed(entry)
-                        if (canon in activeSnapshot || canonTrimmed in activeSnapshot) continue
-                        if (entry.lastModified() >= olderThanMillis) continue
-                        entry.deleteRecursively()
-                    } catch (_: Exception) {}
-                }
-            } catch (_: Exception) {}
+            val stagingRoot = File(context.cacheDir, "staging")
+            val entries = stagingRoot.takeIf { it.exists() && it.isDirectory }?.listFiles() ?: return
+            val activeSnapshot = activeStagingDirs.toSet()
+            val protectedCanonical = protectedPaths.map { canonicalTrimmed(File(it)) }.toSet()
+            val protectedAbs = protectedPaths.map { it.trimEnd('/') }.toSet()
+            for (entry in entries) {
+                deleteIfStaleUnprotected(entry, olderThanMillis, activeSnapshot, protectedCanonical, protectedAbs)
+            }
         }
+    }
+
+    private fun deleteIfStaleUnprotected(
+        entry: File,
+        olderThanMillis: Long,
+        activeSnapshot: Set<String>,
+        protectedCanonical: Set<String>,
+        protectedAbs: Set<String>
+    ) {
+        try {
+            val canon = entry.canonicalPath
+            val canonTrimmed = canonicalTrimmed(entry)
+            val abs = entry.absolutePath.trimEnd('/')
+            val isActive = canon in activeSnapshot || canonTrimmed in activeSnapshot
+            val isPersisted = canonTrimmed in protectedCanonical ||
+                abs in protectedAbs ||
+                protectedCanonical.any { it.startsWith("$canonTrimmed/") } ||
+                protectedAbs.any { it.startsWith("$abs/") }
+            if (!isActive && !isPersisted && entry.lastModified() < olderThanMillis) {
+                entry.deleteRecursively()
+            }
+        } catch (_: Exception) {}
     }
 
     fun cleanupStagedFile(context: Context, file: File) {
@@ -1377,16 +1458,18 @@ object MediaFileReader {
         val dirKey = canonicalTrimmed(uniqueStagingDir)
         activeStagingDirs.add(dirKey)
         return try {
-            val remainingBudget = synchronized(stagingLock) {
-                enforceStagingBudget(
-                    stagingRoot = stagingRoot,
-                    requiredAdditionalBytes = declaredSize ?: 0L,
-                    maxTotalStagingBytes = maxTotalStagingBytes,
-                    minFreeReserveBytes = minFreeReserveBytes,
-                    protectedPaths = activeStagingDirs.toSet()
+            val effectiveMax = synchronized(stagingLock) {
+                reserveStagingBudgetLocked(
+                    StagingReservationRequest(
+                        dirKey = dirKey,
+                        stagingRoot = stagingRoot,
+                        requiredBytes = declaredSize ?: 0L,
+                        maxFileBytes = maxFileBytes,
+                        maxTotalStagingBytes = maxTotalStagingBytes,
+                        minFreeReserveBytes = minFreeReserveBytes
+                    )
                 )
             }
-            val effectiveMax = minOf(maxFileBytes, remainingBudget)
             if (effectiveMax <= 0L || (declaredSize != null && declaredSize > effectiveMax)) {
                 try { uniqueStagingDir.deleteRecursively() } catch (_: Exception) {}
                 return null
@@ -1413,6 +1496,7 @@ object MediaFileReader {
             Log.w(TAG, "Failed to stage URI $uri: ${t.message}")
             null
         } finally {
+            releaseStagingReservation(dirKey)
             activeStagingDirs.remove(dirKey)
         }
     }

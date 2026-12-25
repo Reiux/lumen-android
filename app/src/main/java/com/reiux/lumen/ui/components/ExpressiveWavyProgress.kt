@@ -17,10 +17,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
-/**
- * Material 3 Expressive Linear Wavy Progress Indicator backed by official
- * [androidx.compose.material3.LinearWavyProgressIndicator].
- */
+/** Wrapper around Material3 [androidx.compose.material3.LinearWavyProgressIndicator] with app defaults. */
 @Composable
 fun ExpressiveWavyLinearProgress(
     progress: Float,

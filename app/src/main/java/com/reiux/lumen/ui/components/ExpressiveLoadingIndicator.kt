@@ -14,10 +14,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
-/**
- * Material 3 Expressive shape-morphing loading indicator backed by official
- * [androidx.compose.material3.LoadingIndicator].
- */
+/** Wrapper around Material3 [androidx.compose.material3.LoadingIndicator] with app defaults. */
 @Composable
 fun ExpressiveLoadingIndicator(
     modifier: Modifier = Modifier,

@@ -7,6 +7,7 @@ plugins {
     id 'org.jetbrains.kotlin.android'
     id 'org.jetbrains.kotlin.plugin.compose'
     id 'com.google.protobuf'
+    id 'io.gitlab.arturbosch.detekt'
 }
 
 def gitShortHash = { File projectDir ->
@@ -33,8 +34,8 @@ android {
         applicationId "com.reiux.lumen"
         minSdk 26
         targetSdk 37
-        versionCode 10306
-        versionName "1.3.6"
+        versionCode 10400
+        versionName "1.4.0"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -151,6 +152,27 @@ protobuf {
     }
 }
 
+detekt {
+    buildUponDefaultConfig = true
+    allRules = false
+    config.setFrom(rootProject.file("config/detekt/detekt.yml"))
+    baseline = rootProject.file("config/detekt/baseline.xml")
+    source.setFrom(
+        "src/main/java",
+        "src/debug/java",
+        "src/release/java"
+    )
+}
+
+tasks.withType(io.gitlab.arturbosch.detekt.Detekt).configureEach {
+    jvmTarget = "17"
+    reports {
+        html.required = true
+        xml.required = true
+        txt.required = true
+    }
+}
+
 dependencies {
     implementation 'androidx.core:core-ktx:1.15.0'
     implementation 'androidx.core:core-splashscreen:1.0.1'
@@ -172,6 +194,10 @@ dependencies {
 
     // WorkManager & Background Sync
     implementation 'androidx.work:work-runtime-ktx:2.10.0'
+
+    // Jetpack Glance Home Screen Widget
+    implementation 'androidx.glance:glance-appwidget:1.1.1'
+    implementation 'androidx.glance:glance-material3:1.1.1'
 
     // Networking
     implementation 'com.squareup.okhttp3:okhttp:4.12.0'
@@ -196,4 +222,6 @@ dependencies {
     androidTestImplementation 'androidx.compose.ui:ui-test-junit4'
     debugImplementation 'androidx.compose.ui:ui-tooling'
     debugImplementation 'androidx.compose.ui:ui-test-manifest'
+
+    detektPlugins 'io.nlopez.compose.rules:detekt:0.4.22'
 }

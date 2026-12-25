@@ -42,6 +42,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Description
@@ -59,6 +60,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -127,12 +129,50 @@ fun AboutScreen(
     var isCheckingUpdates by remember { mutableStateOf(false) }
     var lastLogOpenTime by remember { mutableLongStateOf(0L) }
 
-    val activeSeason = remember(forcedSeason) {
+    val verifiedEpochMs by com.reiux.lumen.util.TrustedClock.verifiedEpochMs.collectAsState()
+    val activeSeason = remember(forcedSeason, verifiedEpochMs) {
         EasterEggsManager.resolveActiveSeason(forcedSeason)
+    }
+    val isMockMode = LocalBackupPolicyCallbacks.current.isMockMode
+    var verifiedBackupCount by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(Unit) {
+        val app = context.applicationContext as? com.reiux.lumen.LumenApplication ?: return@LaunchedEffect
+        val lifetime = app.settingsRepository.getLifetimeUploads()
+        val cached = try {
+            app.uploadRepository.queryBackupStats(java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)).totalItems.toLong()
+        } catch (_: Exception) {
+            0L
+        }
+        verifiedBackupCount = maxOf(lifetime, cached)
+    }
+
+    val handleApertureOverdrive: () -> Unit = {
+        val minRequired = com.reiux.lumen.data.repository.SettingsRepository.PRISM_OVERDRIVE_MIN_BACKUPS
+        if (unlockedPrismTheme || isMockMode || verifiedBackupCount >= minRequired) {
+            onUnlockPrismTheme()
+            showPrismBurst = true
+        } else {
+            Toast.makeText(
+                context,
+                context.getString(R.string.prism_overdrive_locked_hint),
+                Toast.LENGTH_SHORT
+            ).show()
+        }
     }
 
     val appVersionName = com.reiux.lumen.BuildConfig.VERSION_NAME
     val appVersionCode = com.reiux.lumen.BuildConfig.VERSION_CODE.toLong()
+    val brandHeaderConfig = AboutBrandHeaderConfig(
+        appVersionName = appVersionName,
+        appVersionCode = appVersionCode,
+        developerModeUnlocked = developerModeUnlocked,
+        unlockedPrismTheme = unlockedPrismTheme,
+        activeSeason = activeSeason,
+        onUnlockMatrixTheme = onUnlockMatrixTheme,
+        onShowMatrixDialog = { showMatrixDialog = true },
+        onApertureOverdrive = handleApertureOverdrive,
+        onReplayPrismOverlay = { showPrismBurst = true }
+    )
 
     if (showLogViewer) {
         LogViewerDialog(
@@ -147,27 +187,9 @@ fun AboutScreen(
     }
 
     if (showMatrixDialog) {
-        ExpressiveAlertDialog(
-            onDismissRequest = { showMatrixDialog = false },
-            icon = Icons.Rounded.Code,
-            title = stringResource(R.string.about_matrix_title),
-            tone = ExpressiveDialogTone.PRIMARY,
-            confirmText = stringResource(R.string.about_matrix_ack),
-            onConfirm = { showMatrixDialog = false }
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(Color(0xFF0D130F), RoundedCornerShape(16.dp))
-                    .padding(16.dp)
-            ) {
-                Text(
-                    text = stringResource(R.string.about_matrix_body),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Color(0xFF00FF66)
-                )
-            }
-        }
+        com.reiux.lumen.ui.components.MatrixUnlockOverlay(
+            onFinish = { showMatrixDialog = false }
+        )
     }
 
     if (showPrismBurst) {
@@ -201,7 +223,9 @@ fun AboutScreen(
         modifier = modifier.fillMaxSize(),
         color = MaterialTheme.colorScheme.surface
     ) {
-        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            com.reiux.lumen.ui.components.MatrixDigitalRainBackdrop(modifier = Modifier.fillMaxSize())
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val isWideLayout = maxWidth >= 700.dp
             val foldPosture = com.reiux.lumen.ui.components.LocalFoldPosture.current
             val isTallViewport = maxHeight >= 560.dp
@@ -212,7 +236,6 @@ fun AboutScreen(
                     .fillMaxSize()
                     .windowInsetsPadding(WindowInsets.safeDrawing)
             ) {
-                // Top App Bar with back button
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -232,7 +255,6 @@ fun AboutScreen(
                 }
 
                 if (isTabletopMode) {
-                    // Tabletop Mode: top angled display holds emblem, bottom flat touch deck holds actions
                     val tabletopTopScroll = rememberScrollState()
                     val tabletopBottomScroll = rememberScrollState()
 
@@ -247,15 +269,7 @@ fun AboutScreen(
                                     .padding(horizontal = 24.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
-                                BrandHeaderSection(
-                                    appVersionName = appVersionName,
-                                    appVersionCode = appVersionCode,
-                                    developerModeUnlocked = developerModeUnlocked,
-                                    unlockedPrismTheme = unlockedPrismTheme,
-                                    activeSeason = activeSeason,
-                                    onUnlockMatrixTheme = onUnlockMatrixTheme,
-                                    onShowMatrixDialog = { showMatrixDialog = true }
-                                )
+                                AboutBrandHeader(config = brandHeaderConfig)
                             }
                         },
                         bottomContent = {
@@ -299,7 +313,6 @@ fun AboutScreen(
                         }
                     )
                 } else if (isWideLayout && !foldPosture.isTabletop) {
-                    // Tablet / Unfolded Landscape 2-Pane Split
                     Row(
                         modifier = Modifier
                             .fillMaxSize()
@@ -308,7 +321,6 @@ fun AboutScreen(
                             .padding(horizontal = 24.dp),
                         horizontalArrangement = Arrangement.spacedBy(if (isTallViewport) 32.dp else 24.dp)
                     ) {
-                        // Left Pane: Brand Aperture, Title & Secret Developer Unlock
                         val leftScrollState = rememberScrollState()
                         Box(
                             modifier = Modifier
@@ -324,21 +336,12 @@ fun AboutScreen(
                             ) {
                                 Spacer(modifier = Modifier.height(16.dp))
 
-                                BrandHeaderSection(
-                                    appVersionName = appVersionName,
-                                    appVersionCode = appVersionCode,
-                                    developerModeUnlocked = developerModeUnlocked,
-                                    unlockedPrismTheme = unlockedPrismTheme,
-                                    activeSeason = activeSeason,
-                                    onUnlockMatrixTheme = onUnlockMatrixTheme,
-                                    onShowMatrixDialog = { showMatrixDialog = true }
-                                )
+                                AboutBrandHeader(config = brandHeaderConfig)
 
                                 Spacer(modifier = Modifier.height(16.dp))
                             }
                         }
 
-                        // Right Pane: About Actions & Debug Tools
                         val rightScrollState = rememberScrollState()
                         Column(
                             modifier = Modifier
@@ -377,7 +380,6 @@ fun AboutScreen(
                         }
                     }
                 } else {
-                    // Portrait / Single Column Layout
                     val scrollState = rememberScrollState()
                     Column(
                         modifier = Modifier
@@ -390,15 +392,7 @@ fun AboutScreen(
                     ) {
                         Spacer(modifier = Modifier.height(12.dp))
 
-                        BrandHeaderSection(
-                            appVersionName = appVersionName,
-                            appVersionCode = appVersionCode,
-                            developerModeUnlocked = developerModeUnlocked,
-                            unlockedPrismTheme = unlockedPrismTheme,
-                            activeSeason = activeSeason,
-                            onUnlockMatrixTheme = onUnlockMatrixTheme,
-                            onShowMatrixDialog = { showMatrixDialog = true }
-                        )
+                        AboutBrandHeader(config = brandHeaderConfig)
 
                         Spacer(modifier = Modifier.height(24.dp))
 
@@ -434,6 +428,7 @@ fun AboutScreen(
                     }
                 }
             }
+        }
         }
     }
 }
@@ -471,6 +466,7 @@ private fun AboutLinksGroup(
                 showUnreadBadge = hasUnreadWhatsNew,
                 onClick = onOpenWhatsNew
             )
+            AboutHolidayRecapRow()
             AboutActionRow(
                 icon = Icons.Rounded.Code,
                 title = stringResource(R.string.about_source_code_title),
@@ -497,6 +493,20 @@ private fun AboutLinksGroup(
             )
         }
     }
+}
+
+@Composable
+private fun AboutHolidayRecapRow() {
+    val callbacks = LocalBackupPolicyCallbacks.current
+    val showHolidayRecap = rememberIsYearRecapEligible(isMockMode = callbacks.isMockMode)
+    if (!showHolidayRecap) return
+    AboutActionRow(
+        icon = Icons.Rounded.BarChart,
+        title = stringResource(R.string.year_in_lumen_entry_title),
+        subtitle = stringResource(R.string.year_in_lumen_entry_desc),
+        position = GroupPosition.Middle,
+        onClick = callbacks.onOpenYearInLumen
+    )
 }
 
 @Composable
@@ -611,31 +621,28 @@ private fun DebugToolsGroup(
     }
 }
 
+private data class AboutBrandHeaderConfig(
+    val appVersionName: String,
+    val appVersionCode: Long,
+    val developerModeUnlocked: Boolean,
+    val unlockedPrismTheme: Boolean,
+    val activeSeason: Season,
+    val onUnlockMatrixTheme: () -> Unit,
+    val onShowMatrixDialog: () -> Unit,
+    val onApertureOverdrive: () -> Unit,
+    val onReplayPrismOverlay: () -> Unit
+)
+
 @Composable
-private fun BrandHeaderSection(
-    appVersionName: String,
-    appVersionCode: Long,
-    developerModeUnlocked: Boolean,
-    unlockedPrismTheme: Boolean,
-    activeSeason: Season = Season.NONE,
-    onUnlockMatrixTheme: () -> Unit,
-    onShowMatrixDialog: () -> Unit
-) {
+private fun AboutBrandHeader(config: AboutBrandHeaderConfig) {
     val haptic = LocalHapticFeedback.current
     val coroutineScope = rememberCoroutineScope()
-    var versionTapCount by remember { mutableIntStateOf(0) }
-    var versionLastTapTime by remember { mutableLongStateOf(0L) }
-
-    var manualRotation by remember { mutableFloatStateOf(0f) }
-    var isHolding by remember { mutableStateOf(false) }
-
     val wordmarkPunchScale = remember { Animatable(1.0f) }
     val fastSpatialSpec = MaterialTheme.motionScheme.fastSpatialSpec<Float>()
     val defaultSpatialSpec = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
 
     val onBrandTap: () -> Unit = {
         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-        manualRotation += 360f // Spin logo 360 clockwise!
         coroutineScope.launch {
             wordmarkPunchScale.animateTo(1.26f, fastSpatialSpec)
             wordmarkPunchScale.animateTo(1.0f, defaultSpatialSpec)
@@ -648,62 +655,18 @@ private fun BrandHeaderSection(
         wordmarkPunchScale.animateTo(1.0f, defaultSpatialSpec)
     }
 
-    val animatedRotation by animateFloatAsState(
-        targetValue = manualRotation + (if (developerModeUnlocked) 360f else 0f),
-        animationSpec = defaultSpatialSpec,
-        label = "logoDevRotation"
-    )
-
-    LaunchedEffect(isHolding) {
-        if (isHolding) {
-            val startTime = System.currentTimeMillis()
-            while (isHolding) {
-                delay(16L) // ~60fps
-                val elapsed = System.currentTimeMillis() - startTime
-                val speedFactor = (1f + (elapsed / 500f) * (elapsed / 500f)).coerceAtMost(10f)
-                manualRotation += (6f * speedFactor) // Clockwise rotation!
-            }
-        }
-    }
-
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier.fillMaxWidth()
     ) {
-        Box(
-            modifier = Modifier
-                .size(124.dp)
-                .pointerInput(Unit) {
-                    detectTapGestures(
-                        onPress = {
-                            isHolding = true
-                            tryAwaitRelease()
-                            isHolding = false
-                        },
-                        onTap = {
-                            onBrandTap()
-                        }
-                    )
-                },
-            contentAlignment = Alignment.Center
-        ) {
-            Surface(
-                modifier = Modifier
-                    .size(124.dp)
-                    .graphicsLayer {
-                        rotationZ = animatedRotation * 0.15f
-                    },
-                shape = MaterialShapes.SoftBurst.toShape(),
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-            ) {}
-            DynamicLumenIcon(
-                size = 96.dp,
-                rotationAngle = animatedRotation,
-                activeSeason = activeSeason
-            )
-        }
+        com.reiux.lumen.ui.components.AboutApertureEmblem(
+            developerModeUnlocked = config.developerModeUnlocked,
+            activeSeason = config.activeSeason,
+            onTapBrand = onBrandTap,
+            onOverdriveComplete = config.onApertureOverdrive
+        )
 
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(14.dp))
 
         val dynamicWeight = remember(wordmarkPunchScale.value) {
             val progress = ((wordmarkPunchScale.value - 1.0f) / 0.26f).coerceIn(0f, 1f)
@@ -711,7 +674,7 @@ private fun BrandHeaderSection(
         }
 
         Text(
-            text = "Lumen",
+            text = com.reiux.lumen.ui.components.rememberLumenWordmarkText(),
             style = MaterialTheme.typography.displaySmallEmphasized,
             fontWeight = dynamicWeight,
             color = MaterialTheme.colorScheme.primary,
@@ -731,19 +694,31 @@ private fun BrandHeaderSection(
 
         Spacer(modifier = Modifier.height(6.dp))
 
+        AboutVersionAndPrismBadges(config = config)
+    }
+}
+
+@Composable
+private fun AboutVersionAndPrismBadges(config: AboutBrandHeaderConfig) {
+    val haptic = LocalHapticFeedback.current
+    var versionTapCount by remember { mutableIntStateOf(0) }
+    var versionLastTapTime by remember { mutableLongStateOf(0L) }
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
         Surface(
             onClick = {
                 val now = System.currentTimeMillis()
-                if (now - versionLastTapTime > 2000L) {
-                    versionTapCount = 1
-                } else {
-                    versionTapCount++
-                }
+                versionTapCount = if (now - versionLastTapTime > 2000L) 1 else versionTapCount + 1
                 versionLastTapTime = now
-                if (versionTapCount >= 5) {
+                if (versionTapCount in 3..4) {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                } else if (versionTapCount >= 5) {
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    onUnlockMatrixTheme()
-                    onShowMatrixDialog()
+                    config.onUnlockMatrixTheme()
+                    config.onShowMatrixDialog()
                     versionTapCount = 0
                 }
             },
@@ -751,7 +726,7 @@ private fun BrandHeaderSection(
             color = MaterialTheme.colorScheme.surfaceContainerHighest
         ) {
             Text(
-                text = "v$appVersionName ($appVersionCode)",
+                text = "v${config.appVersionName} (${config.appVersionCode})",
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -759,20 +734,37 @@ private fun BrandHeaderSection(
             )
         }
 
-        if (unlockedPrismTheme) {
-            Spacer(modifier = Modifier.height(8.dp))
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.primaryContainer
-            ) {
-                Text(
-                    text = stringResource(R.string.about_prism_badge),
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
-                )
-            }
+        if (config.unlockedPrismTheme) {
+            AboutPrismUnlockedPill(onClick = config.onReplayPrismOverlay)
+        }
+    }
+}
+
+@Composable
+private fun AboutPrismUnlockedPill(onClick: () -> Unit) {
+    val spectrumBorder = remember {
+        androidx.compose.ui.graphics.Brush.sweepGradient(
+            com.reiux.lumen.ui.components.PrismSpectrumColors
+        )
+    }
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = androidx.compose.foundation.BorderStroke(1.2.dp, spectrumBorder)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            com.reiux.lumen.ui.components.MiniGlassPrismIcon(size = 15.dp)
+            Text(
+                text = stringResource(R.string.about_prism_badge),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
         }
     }
 }

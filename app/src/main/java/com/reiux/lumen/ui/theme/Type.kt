@@ -224,4 +224,16 @@ fun createLumenTypography(
     )
 }
 
+fun createMatrixTypography(bodyFontFamily: FontFamily = FontFamily.Default): Typography {
+    val base = createLumenTypography(bodyFontFamily = bodyFontFamily, titleFontFamily = FontFamily.Monospace)
+    return base.copy(
+        labelLarge = base.labelLarge.copy(fontFamily = FontFamily.Monospace),
+        labelMedium = base.labelMedium.copy(fontFamily = FontFamily.Monospace),
+        labelSmall = base.labelSmall.copy(fontFamily = FontFamily.Monospace),
+        labelLargeEmphasized = base.labelLargeEmphasized.copy(fontFamily = FontFamily.Monospace),
+        labelMediumEmphasized = base.labelMediumEmphasized.copy(fontFamily = FontFamily.Monospace),
+        labelSmallEmphasized = base.labelSmallEmphasized.copy(fontFamily = FontFamily.Monospace)
+    )
+}
+
 val LumenTypography = createLumenTypography(FontFamily.Default)

@@ -32,14 +32,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.reiux.lumen.R
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.random.Random
@@ -58,9 +60,11 @@ fun PlayfulCompletionCelebration(
     val haptic = LocalHapticFeedback.current
     val reducedMotion = rememberReducedMotion()
 
-    val scaleAnim = remember { Animatable(if (reducedMotion) 1f else 0f) }
+    val scaleAnim = remember { Animatable(if (reducedMotion) 1f else 0.90f) }
+    val alphaAnim = remember { Animatable(if (reducedMotion) 1f else 0f) }
     val particleProgress = remember { Animatable(0f) }
     val badgeSpec = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
+    val fadeSpec = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
     val particleSpec = MaterialTheme.motionScheme.slowEffectsSpec<Float>()
 
     LaunchedEffect(completedCount, reducedMotion) {
@@ -70,22 +74,19 @@ fun PlayfulCompletionCelebration(
 
         if (reducedMotion) {
             scaleAnim.snapTo(1f)
+            alphaAnim.snapTo(1f)
             particleProgress.snapTo(0f)
             return@LaunchedEffect
         }
 
-        scaleAnim.snapTo(0f)
+        scaleAnim.snapTo(0.90f)
+        alphaAnim.snapTo(0f)
         particleProgress.snapTo(0f)
 
-        scaleAnim.animateTo(
-            targetValue = 1f,
-            animationSpec = badgeSpec
-        )
-
-        particleProgress.animateTo(
-            targetValue = 1f,
-            animationSpec = particleSpec
-        )
+        launch { scaleAnim.animateTo(targetValue = 1f, animationSpec = badgeSpec) }
+        launch { alphaAnim.animateTo(targetValue = 1f, animationSpec = fadeSpec) }
+        delay(80L)
+        particleProgress.animateTo(targetValue = 1f, animationSpec = particleSpec)
     }
 
     val particleColors = listOf(
@@ -116,17 +117,16 @@ fun PlayfulCompletionCelebration(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(22.dp),
+                .padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(130.dp),
+                    .height(128.dp),
                 contentAlignment = Alignment.Center
             ) {
                 if (!reducedMotion) {
-                    // Particle burst canvas
                     Canvas(
                         modifier = Modifier.size(200.dp)
                     ) {
@@ -147,12 +147,15 @@ fun PlayfulCompletionCelebration(
                     }
                 }
 
-                // M3E Spring Pop Check Badge (SoftBurst)
                 val badgeShape = MaterialShapes.SoftBurst.toShape()
                 Box(
                     modifier = Modifier
-                        .scale(scaleAnim.value)
-                        .size(68.dp)
+                        .graphicsLayer {
+                            scaleX = scaleAnim.value
+                            scaleY = scaleAnim.value
+                            alpha = alphaAnim.value
+                        }
+                        .size(64.dp)
                         .clip(badgeShape)
                         .background(MaterialTheme.colorScheme.primary),
                     contentAlignment = Alignment.Center
@@ -161,7 +164,7 @@ fun PlayfulCompletionCelebration(
                         imageVector = Icons.Rounded.Check,
                         contentDescription = stringResource(R.string.completion_cd_complete),
                         tint = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.size(38.dp)
+                        modifier = Modifier.size(36.dp)
                     )
                 }
             }
@@ -196,11 +199,11 @@ fun PlayfulCompletionCelebration(
                 color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
             )
 
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(modifier = Modifier.height(16.dp))
 
             Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 ExpressiveButton(
                     onClick = onStartBackup,
@@ -241,69 +244,7 @@ fun PlayfulCompletionCelebration(
 fun PlayfulParticleBurstOverlay(
     onFinished: () -> Unit
 ) {
-    val haptic = LocalHapticFeedback.current
-    val reducedMotion = rememberReducedMotion()
-    val particleProgress = remember { Animatable(0f) }
-    val particleSpec = MaterialTheme.motionScheme.slowEffectsSpec<Float>()
-
-    LaunchedEffect(reducedMotion) {
-        try {
-            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-        } catch (_: Exception) {}
-
-        if (reducedMotion) {
-            onFinished()
-            return@LaunchedEffect
-        }
-
-        particleProgress.animateTo(
-            targetValue = 1f,
-            animationSpec = particleSpec
-        )
-        onFinished()
-    }
-
-    if (reducedMotion) return
-
-    val particleColors = listOf(
-        MaterialTheme.colorScheme.primary,
-        MaterialTheme.colorScheme.secondary,
-        MaterialTheme.colorScheme.tertiary,
-        MaterialTheme.colorScheme.primaryContainer,
-        MaterialTheme.colorScheme.tertiaryContainer
-    )
-
-    val particles = remember(particleColors) {
-        List(24) { index ->
-            val angle = (index * (360f / 24f)) * (Math.PI / 180.0)
-            val distance = Random.nextFloat() * 120f + 80f
-            val radius = Random.nextFloat() * 6f + 4f
-            val color = particleColors[index % particleColors.size]
-            ParticleData(angle, distance, radius, color)
-        }
-    }
-
-    Box(
-        modifier = Modifier.size(300.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Canvas(modifier = Modifier.size(300.dp)) {
-            val center = Offset(size.width / 2f, size.height / 2f)
-            val p = particleProgress.value
-            val alpha = (1f - p * 0.85f).coerceIn(0f, 1f)
-
-            particles.forEach { particle ->
-                val dist = particle.distance * p
-                val x = center.x + (cos(particle.angle) * dist).toFloat()
-                val y = center.y + (sin(particle.angle) * dist).toFloat()
-                drawCircle(
-                    color = particle.color.copy(alpha = alpha),
-                    radius = particle.radius * (1.4f - p * 0.5f),
-                    center = Offset(x, y)
-                )
-            }
-        }
-    }
+    PrismUnlockOverlay(onFinish = onFinished)
 }
 
 private data class ParticleData(

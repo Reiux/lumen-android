@@ -3,10 +3,12 @@ package com.reiux.lumen.data.repository
 import android.content.Context
 import android.content.SharedPreferences
 import com.reiux.lumen.data.model.AccountBlock
+import com.reiux.lumen.data.model.ActiveAlbumOverride
 import com.reiux.lumen.data.model.AlbumTargetMode
 import com.reiux.lumen.data.model.AuthFailureKind
 import com.reiux.lumen.data.model.BackupFolder
 import com.reiux.lumen.data.model.BackupSettings
+import com.reiux.lumen.data.model.FolderMediaFilter
 import com.reiux.lumen.data.model.WhatsNewCatalog
 import com.reiux.lumen.util.LumenLogger
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -38,62 +40,71 @@ class SettingsRepository(
 
     private fun loadSettings(): BackupSettings {
         LumenLogger.d("Storage") { "Reading settings from SharedPreferences key='lumen_settings'" }
-        val autoBackup = prefs.getBoolean(KEY_AUTO_BACKUP, true)
-        val wifiOnly = prefs.getBoolean(KEY_WIFI_ONLY, true)
-        val chargingOnly = prefs.getBoolean(KEY_CHARGING_ONLY, false)
-        val storageSaver = prefs.getBoolean(KEY_STORAGE_SAVER, false)
-        val useQuota = prefs.getBoolean(KEY_USE_QUOTA, false)
-        val threads = prefs.getInt(KEY_UPLOAD_THREADS, 2)
-        val colorPreset = prefs.getString(KEY_COLOR_PRESET, "Dynamic") ?: "Dynamic"
-        val notifications = prefs.getBoolean(KEY_NOTIFICATIONS, true)
-        val saveLogs = prefs.getBoolean(KEY_SAVE_LOGS, false)
-        val devMode = prefs.getBoolean(KEY_DEV_MODE, false)
-        val hasCompletedOnboarding = prefs.getBoolean(KEY_HAS_COMPLETED_ONBOARDING, false)
-        val hasAcknowledgedRisk = prefs.getBoolean(KEY_HAS_ACKNOWLEDGED_ACCOUNT_RISK, false)
-        val unlockedPrism = prefs.getBoolean(KEY_UNLOCKED_PRISM, false)
-        val unlockedMatrix = prefs.getBoolean(KEY_UNLOCKED_MATRIX, false)
-        val unlockedSpooky = prefs.getBoolean(KEY_UNLOCKED_SPOOKY, false)
-        val unlockedXmas = prefs.getBoolean(KEY_UNLOCKED_XMAS, false)
-        val unlockedNewYr = prefs.getBoolean(KEY_UNLOCKED_NEWYR, false)
-        val forcedSeason = prefs.getString(KEY_FORCED_SEASON, "NONE") ?: "NONE"
-        val autoCheckUpdates = prefs.getBoolean(KEY_AUTO_CHECK_UPDATES, true)
-        val deleteAfterBackup = prefs.getBoolean(KEY_DELETE_AFTER_BACKUP, false)
-        val enableBlurEffects = prefs.getBoolean(KEY_ENABLE_BLUR_EFFECTS, true)
-        val autoSyncAlbums = prefs.getBoolean(KEY_AUTO_SYNC_ALBUMS, true)
-        val hasShownAccountSwipeNudge = prefs.getBoolean(KEY_HAS_SHOWN_ACCOUNT_SWIPE_NUDGE, false)
-
         val folders = getAllFolders()
-
-        LumenLogger.d("Storage") {
-            "Loaded settings: autoBackup=$autoBackup wifiOnly=$wifiOnly chargingOnly=$chargingOnly storageSaver=$storageSaver useQuota=$useQuota threads=$threads preset='$colorPreset' folders=${folders.size} deleteAfterBackup=$deleteAfterBackup enableBlurEffects=$enableBlurEffects autoSyncAlbums=$autoSyncAlbums"
-        }
-
         return BackupSettings(
-            autoBackupEnabled = autoBackup,
-            wifiOnly = wifiOnly,
-            chargingOnly = chargingOnly,
-            storageSaverQuality = storageSaver,
-            useQuota = useQuota,
-            uploadThreads = threads,
-            colorPreset = colorPreset,
-            notificationsEnabled = notifications,
-            saveLogsEnabled = saveLogs,
-            developerModeUnlocked = devMode,
-            hasCompletedOnboarding = hasCompletedOnboarding,
-            hasAcknowledgedAccountRisk = hasAcknowledgedRisk,
-            unlockedPrismTheme = unlockedPrism,
-            unlockedMatrixTheme = unlockedMatrix,
-            unlockedSpookyTheme = unlockedSpooky,
-            unlockedXmasTheme = unlockedXmas,
-            unlockedNewYrTheme = unlockedNewYr,
-            forcedSeason = forcedSeason,
-            autoCheckUpdates = autoCheckUpdates,
-            deleteAfterBackup = deleteAfterBackup,
-            enableBlurEffects = enableBlurEffects,
-            autoSyncAlbums = autoSyncAlbums,
-            hasShownAccountSwipeNudge = hasShownAccountSwipeNudge,
+            autoBackupEnabled = prefs.getBoolean(KEY_AUTO_BACKUP, true),
+            wifiOnly = prefs.getBoolean(KEY_WIFI_ONLY, true),
+            skipMeteredNetworks = prefs.getBoolean(KEY_SKIP_METERED_NETWORKS, false),
+            chargingOnly = prefs.getBoolean(KEY_CHARGING_ONLY, false),
+            minBatteryPercent = prefs.getInt(KEY_MIN_BATTERY_PERCENT, 0).coerceIn(0, 80),
+            quietHoursEnabled = prefs.getBoolean(KEY_QUIET_HOURS_ENABLED, false),
+            quietHoursStartMinute = loadQuietHoursMinute(KEY_QUIET_HOURS_START_MINUTE, KEY_QUIET_HOURS_START_HOUR, 23 * 60),
+            quietHoursEndMinute = loadQuietHoursMinute(KEY_QUIET_HOURS_END_MINUTE, KEY_QUIET_HOURS_END_HOUR, 6 * 60),
+            storageSaverQuality = prefs.getBoolean(KEY_STORAGE_SAVER, false),
+            useQuota = prefs.getBoolean(KEY_USE_QUOTA, false),
+            uploadThreads = prefs.getInt(KEY_UPLOAD_THREADS, 2),
+            colorPreset = prefs.getString(KEY_COLOR_PRESET, "Dynamic") ?: "Dynamic",
+            notificationsEnabled = prefs.getBoolean(KEY_NOTIFICATIONS, true),
+            saveLogsEnabled = prefs.getBoolean(KEY_SAVE_LOGS, false),
+            developerModeUnlocked = prefs.getBoolean(KEY_DEV_MODE, false),
+            hasCompletedOnboarding = prefs.getBoolean(KEY_HAS_COMPLETED_ONBOARDING, false),
+            hasAcknowledgedAccountRisk = prefs.getBoolean(KEY_HAS_ACKNOWLEDGED_ACCOUNT_RISK, false),
+            unlockedPrismTheme = prefs.getBoolean(KEY_UNLOCKED_PRISM, false),
+            unlockedMatrixTheme = prefs.getBoolean(KEY_UNLOCKED_MATRIX, false),
+            unlockedSpookyTheme = prefs.getBoolean(KEY_UNLOCKED_SPOOKY, false),
+            unlockedXmasTheme = prefs.getBoolean(KEY_UNLOCKED_XMAS, false),
+            unlockedNewYrTheme = prefs.getBoolean(KEY_UNLOCKED_NEWYR, false),
+            forcedSeason = prefs.getString(KEY_FORCED_SEASON, "NONE") ?: "NONE",
+            autoCheckUpdates = prefs.getBoolean(KEY_AUTO_CHECK_UPDATES, true),
+            deleteAfterBackup = prefs.getBoolean(KEY_DELETE_AFTER_BACKUP, false),
+            enableBlurEffects = prefs.getBoolean(KEY_ENABLE_BLUR_EFFECTS, true),
+            autoSyncAlbums = prefs.getBoolean(KEY_AUTO_SYNC_ALBUMS, true),
+            hasShownAccountSwipeNudge = prefs.getBoolean(KEY_HAS_SHOWN_ACCOUNT_SWIPE_NUDGE, false),
+            activeAlbumOverride = loadActiveAlbumOverride(),
             folders = folders
         )
+    }
+
+    private fun loadQuietHoursMinute(minuteKey: String, legacyHourKey: String, defaultMinute: Int): Int {
+        if (prefs.contains(minuteKey)) return prefs.getInt(minuteKey, defaultMinute).coerceIn(0, 1439)
+        if (prefs.contains(legacyHourKey)) return (prefs.getInt(legacyHourKey, defaultMinute / 60).coerceIn(0, 23)) * 60
+        return defaultMinute
+    }
+
+    private fun loadActiveAlbumOverride(): ActiveAlbumOverride? {
+        val title = prefs.getString(KEY_TRIP_ALBUM_TITLE, null)?.trim()
+        val expiresAt = prefs.getLong(KEY_TRIP_ALBUM_EXPIRES_AT, 0L)
+        if (title.isNullOrEmpty() || expiresAt <= 0L) return null
+        val email = prefs.getString(KEY_TRIP_ALBUM_ACCOUNT, null)?.trim()?.ifEmpty { null }
+        return ActiveAlbumOverride(title, expiresAt, email)
+    }
+
+    fun setActiveAlbumOverride(override: ActiveAlbumOverride?) = synchronized(prefsLock) {
+        val editor = prefs.edit()
+        if (override == null || override.albumTitle.isBlank()) {
+            editor.remove(KEY_TRIP_ALBUM_TITLE)
+                .remove(KEY_TRIP_ALBUM_EXPIRES_AT)
+                .remove(KEY_TRIP_ALBUM_ACCOUNT)
+                .apply()
+            _settings.update { it.copy(activeAlbumOverride = null) }
+        } else {
+            val clean = override.copy(albumTitle = override.albumTitle.trim())
+            editor.putString(KEY_TRIP_ALBUM_TITLE, clean.albumTitle)
+                .putLong(KEY_TRIP_ALBUM_EXPIRES_AT, clean.expiresAtEpochMs)
+                .putString(KEY_TRIP_ALBUM_ACCOUNT, clean.accountEmail ?: "")
+                .apply()
+            _settings.update { it.copy(activeAlbumOverride = clean) }
+        }
     }
 
     fun setAutoCheckUpdates(enabled: Boolean) = synchronized(prefsLock) {
@@ -172,6 +183,45 @@ class SettingsRepository(
         LumenLogger.d("Storage") { "SharedPreferences write key=$KEY_CHARGING_ONLY" }
         LumenLogger.i("Settings") { "chargingOnly changed: old=$old -> new=$enabled" }
         _settings.update { it.copy(chargingOnly = enabled) }
+    }
+
+    fun updateSkipMeteredNetworks(enabled: Boolean) = synchronized(prefsLock) {
+        val old = _settings.value.skipMeteredNetworks
+        prefs.edit().putBoolean(KEY_SKIP_METERED_NETWORKS, enabled).apply()
+        LumenLogger.i("Settings") { "skipMeteredNetworks changed: old=$old -> new=$enabled" }
+        _settings.update { it.copy(skipMeteredNetworks = enabled) }
+    }
+
+    fun updateMinBatteryPercent(percent: Int) = synchronized(prefsLock) {
+        val safe = percent.coerceIn(0, 80)
+        val old = _settings.value.minBatteryPercent
+        prefs.edit().putInt(KEY_MIN_BATTERY_PERCENT, safe).apply()
+        LumenLogger.i("Settings") { "minBatteryPercent changed: old=$old -> new=$safe" }
+        _settings.update { it.copy(minBatteryPercent = safe) }
+    }
+
+    fun updateQuietHours(
+        enabled: Boolean,
+        startMinute: Int = _settings.value.quietHoursStartMinute,
+        endMinute: Int = _settings.value.quietHoursEndMinute
+    ) = synchronized(prefsLock) {
+        val safeStart = startMinute.coerceIn(0, 1439)
+        val safeEnd = endMinute.coerceIn(0, 1439)
+        prefs.edit()
+            .putBoolean(KEY_QUIET_HOURS_ENABLED, enabled)
+            .putInt(KEY_QUIET_HOURS_START_MINUTE, safeStart)
+            .putInt(KEY_QUIET_HOURS_END_MINUTE, safeEnd)
+            .putInt(KEY_QUIET_HOURS_START_HOUR, safeStart / 60)
+            .putInt(KEY_QUIET_HOURS_END_HOUR, safeEnd / 60)
+            .apply()
+        LumenLogger.i("Settings") { "quietHours changed: enabled=$enabled window=$safeStart..$safeEnd" }
+        _settings.update {
+            it.copy(
+                quietHoursEnabled = enabled,
+                quietHoursStartMinute = safeStart,
+                quietHoursEndMinute = safeEnd
+            )
+        }
     }
 
     fun updateStorageSaver(enabled: Boolean) = synchronized(prefsLock) {
@@ -303,6 +353,10 @@ class SettingsRepository(
         prefs.edit().putString(KEY_BOLD_CHOICE_DATE, dateStr).apply()
     }
 
+    fun getLifetimeUploads(): Long = synchronized(prefsLock) {
+        prefs.getLong(KEY_LIFETIME_UPLOADS, 0L)
+    }
+
     fun recordRealUploads(count: Int): Pair<Long, Int?> = synchronized(prefsLock) {
         val oldTotal = prefs.getLong(KEY_LIFETIME_UPLOADS, 0L)
         val newTotal = oldTotal + count
@@ -312,14 +366,23 @@ class SettingsRepository(
         if (oldTotal < 100 && newTotal >= 100 && !prefs.getBoolean(KEY_MILESTONE_100_SHOWN, false)) {
             milestoneTriggered = 100
             editor.putBoolean(KEY_MILESTONE_100_SHOWN, true)
-        } else if (oldTotal < 1000 && newTotal >= 1000 && !prefs.getBoolean(KEY_MILESTONE_1000_SHOWN, false)) {
-            milestoneTriggered = 1000
+        } else if (oldTotal < PRISM_AUTO_UNLOCK_MILESTONE && newTotal >= PRISM_AUTO_UNLOCK_MILESTONE && !prefs.getBoolean(KEY_MILESTONE_1000_SHOWN, false)) {
+            milestoneTriggered = PRISM_AUTO_UNLOCK_MILESTONE.toInt()
             editor.putBoolean(KEY_MILESTONE_1000_SHOWN, true)
         } else if (oldTotal < 10000 && newTotal >= 10000 && !prefs.getBoolean(KEY_MILESTONE_10000_SHOWN, false)) {
             milestoneTriggered = 10000
             editor.putBoolean(KEY_MILESTONE_10000_SHOWN, true)
         }
+
+        // Prestige auto-unlock: hitting 1,000 real backups permanently unlocks Prism without switching themes mid-upload.
+        val unlockedPrismNow = newTotal >= PRISM_AUTO_UNLOCK_MILESTONE && !prefs.getBoolean(KEY_UNLOCKED_PRISM, false)
+        if (unlockedPrismNow) {
+            editor.putBoolean(KEY_UNLOCKED_PRISM, true)
+        }
         editor.apply()
+        if (unlockedPrismNow) {
+            _settings.update { it.copy(unlockedPrismTheme = true) }
+        }
 
         return Pair(newTotal, milestoneTriggered)
     }
@@ -367,6 +430,9 @@ class SettingsRepository(
                     val accountEmail = obj.optNullableString("accountEmail")
                     val isMissingAlbum = obj.optBoolean("isMissingAlbum", false)
                     val deleteAfterBackup = obj.optBoolean("deleteAfterBackup", false)
+                    val mediaFilterStr = obj.optNullableString("mediaFilter") ?: "ALL"
+                    val mediaFilter = try { FolderMediaFilter.valueOf(mediaFilterStr) } catch (_: Exception) { FolderMediaFilter.ALL }
+                    val maxFileSizeMb = obj.optInt("maxFileSizeMb", 0).coerceAtLeast(0)
                     list.add(
                         BackupFolder(
                             path = path,
@@ -378,7 +444,9 @@ class SettingsRepository(
                             customAlbumNickname = customNickname,
                             accountEmail = accountEmail,
                             isMissingAlbum = isMissingAlbum,
-                            deleteAfterBackup = deleteAfterBackup
+                            deleteAfterBackup = deleteAfterBackup,
+                            mediaFilter = mediaFilter,
+                            maxFileSizeMb = maxFileSizeMb
                         )
                     )
                 } catch (itemErr: Exception) {
@@ -402,6 +470,8 @@ class SettingsRepository(
             obj.put("targetAlbumMode", f.targetAlbumMode.name)
             obj.put("isMissingAlbum", f.isMissingAlbum)
             obj.put("deleteAfterBackup", f.deleteAfterBackup)
+            obj.put("mediaFilter", f.mediaFilter.name)
+            obj.put("maxFileSizeMb", f.maxFileSizeMb)
             if (f.customAlbumName != null) {
                 obj.put("customAlbumName", f.customAlbumName)
             }
@@ -611,12 +681,9 @@ class SettingsRepository(
         val cleanEmail = email.lowercase().trim()
         val key = albumKeyPrefName(cleanEmail, albumTitle)
         val saved = prefs.getString(key, null)
-        if (saved != null) {
-            val keyRegex = Regex("AF1Qip[A-Za-z0-9_-]+")
-            if (!saved.startsWith("AF1Qip") && !keyRegex.matches(saved)) {
-                prefs.edit().remove(key).apply()
-                return null
-            }
+        if (saved != null && !ALBUM_MEDIA_KEY_REGEX.matches(saved)) {
+            prefs.edit().remove(key).apply()
+            return null
         }
         return saved
     }
@@ -635,8 +702,7 @@ class SettingsRepository(
 
         val cleanEmail = email.lowercase().trim()
         val key = albumKeyPrefName(cleanEmail, albumTitle)
-        val keyRegex = Regex("AF1Qip[A-Za-z0-9_-]+")
-        val isRealMediaKey = mediaKey.startsWith("AF1Qip") || keyRegex.matches(mediaKey)
+        val isRealMediaKey = ALBUM_MEDIA_KEY_REGEX.matches(mediaKey)
         if (isRealMediaKey) {
             prefs.edit().putString(key, mediaKey).apply()
         } else {
@@ -907,7 +973,7 @@ class SettingsRepository(
         prefs.edit().putLong(KEY_LAST_FOREGROUND_UPDATE_CHECK_MILLIS, millis).apply()
     }
 
-    /** Version string of the last release we posted an update notification for. */
+    /** Last release version for which an update notification was posted. */
     fun getLastNotifiedUpdateVersion(): String? = synchronized(prefsLock) {
         return prefs.getString(KEY_LAST_NOTIFIED_UPDATE_VERSION, null)
     }
@@ -1088,6 +1154,44 @@ class SettingsRepository(
         }
     }
 
+    /**
+     * Rebinds any saved folders whose assigned accountEmail no longer exists in [validAccountEmails]
+     * (e.g., leftover demo/removed accounts) to [fallbackEmail], deduplicating by normalized path.
+     */
+    fun rebindOrphanedFolders(validAccountEmails: Set<String>, fallbackEmail: String?): Int = synchronized(prefsLock) {
+        val validNormalized = validAccountEmails.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
+        val targetEmail = fallbackEmail?.trim()?.takeIf { it.isNotEmpty() }
+        val current = getAllFolders()
+        val hasOrphan = current.any { f ->
+            val assigned = f.accountEmail?.trim()?.lowercase()
+            !assigned.isNullOrEmpty() && assigned !in validNormalized
+        }
+        if (!hasOrphan) return 0
+
+        val existingForTarget = current
+            .filter { matchesAccount(it.accountEmail, targetEmail) }
+            .map { normalizeFolderPath(it.path) }
+            .toMutableSet()
+
+        var reboundCount = 0
+        val updated = mutableListOf<BackupFolder>()
+        for (folder in current) {
+            val assigned = folder.accountEmail?.trim()?.lowercase()
+            if (!assigned.isNullOrEmpty() && assigned !in validNormalized) {
+                reboundCount++
+                val normPath = normalizeFolderPath(folder.path)
+                if (existingForTarget.add(normPath)) {
+                    updated.add(folder.copy(accountEmail = targetEmail))
+                }
+            } else {
+                updated.add(folder)
+            }
+        }
+        saveFolders(updated)
+        LumenLogger.i("Settings") { "Rebound $reboundCount orphaned folder(s) to active account" }
+        reboundCount
+    }
+
     fun setAccountBlock(block: AccountBlock) = synchronized(prefsLock) {
         val key = "account_block_${block.accountEmail.lowercase()}"
         val obj = JSONObject()
@@ -1137,12 +1241,27 @@ class SettingsRepository(
         }
         editor.remove(recentsKey)
         editor.remove(blockKey)
+        val activeOverride = _settings.value.activeAlbumOverride
+        if (activeOverride != null && activeOverride.accountEmail?.trim()?.equals(cleanEmail, ignoreCase = true) == true) {
+            editor.remove(KEY_TRIP_ALBUM_TITLE)
+                .remove(KEY_TRIP_ALBUM_EXPIRES_AT)
+                .remove(KEY_TRIP_ALBUM_ACCOUNT)
+            _settings.update { it.copy(activeAlbumOverride = null) }
+        }
         editor.apply()
 
         _recentAlbumsFlow.value = _recentAlbumsFlow.value.filterNot {
             it.accountEmail?.trim()?.equals(cleanEmail, ignoreCase = true) == true
         }
         LumenLogger.i("Settings") { "Purged persisted settings data for removed account ${LumenLogger.redact(cleanEmail)}" }
+    }
+
+    fun getDismissedYearInLumenYear(): Int = synchronized(prefsLock) {
+        prefs.getInt(KEY_DISMISSED_YEAR_IN_LUMEN_YEAR, 0)
+    }
+
+    fun setDismissedYearInLumenYear(year: Int) = synchronized(prefsLock) {
+        prefs.edit().putInt(KEY_DISMISSED_YEAR_IN_LUMEN_YEAR, year).apply()
     }
 
     fun getOrCreateInternalLaunchToken(): String = synchronized(prefsLock) {
@@ -1193,7 +1312,14 @@ class SettingsRepository(
 
         private const val KEY_AUTO_BACKUP = "auto_backup"
         private const val KEY_WIFI_ONLY = "wifi_only"
+        private const val KEY_SKIP_METERED_NETWORKS = "skip_metered_networks"
         private const val KEY_CHARGING_ONLY = "charging_only"
+        private const val KEY_MIN_BATTERY_PERCENT = "min_battery_percent"
+        private const val KEY_QUIET_HOURS_ENABLED = "quiet_hours_enabled"
+        private const val KEY_QUIET_HOURS_START_HOUR = "quiet_hours_start_hour"
+        private const val KEY_QUIET_HOURS_END_HOUR = "quiet_hours_end_hour"
+        private const val KEY_QUIET_HOURS_START_MINUTE = "quiet_hours_start_minute"
+        private const val KEY_QUIET_HOURS_END_MINUTE = "quiet_hours_end_minute"
         private const val KEY_STORAGE_SAVER = "storage_saver"
         private const val KEY_USE_QUOTA = "use_quota"
         private const val KEY_UPLOAD_THREADS = "upload_threads"
@@ -1230,6 +1356,15 @@ class SettingsRepository(
         private const val KEY_WHATS_NEW_READ_IDS = "whats_new_read_ids"
         private const val KEY_LAST_SEEN_WHATS_NEW_VERSION = "last_seen_whats_new_version"
         private const val KEY_FOLDERS = "folders"
+        private const val KEY_TRIP_ALBUM_TITLE = "trip_album_title"
+        private const val KEY_TRIP_ALBUM_EXPIRES_AT = "trip_album_expires_at"
+        private const val KEY_TRIP_ALBUM_ACCOUNT = "trip_album_account"
+        private const val KEY_DISMISSED_YEAR_IN_LUMEN_YEAR = "dismissed_year_in_lumen_year"
+
+        const val PRISM_OVERDRIVE_MIN_BACKUPS = 500L
+        const val PRISM_AUTO_UNLOCK_MILESTONE = 1000L
+
+        internal val ALBUM_MEDIA_KEY_REGEX = Regex("^AF1Qip[A-Za-z0-9_-]{8,128}$")
 
         fun defaultStarterFolders(): List<BackupFolder> = listOf(
             BackupFolder("/sdcard/DCIM/Camera", "Camera Roll", false),

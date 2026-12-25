@@ -32,11 +32,11 @@ jobs:
 
       - name: Build and Test (dev push)
         if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
-        run: env -u ANDROID_PREFS_ROOT ./gradlew assembleDebug testDebugUnitTest lintDebug lintRelease minifyReleaseWithR8
+        run: env -u ANDROID_PREFS_ROOT ./gradlew assembleDebug testDebugUnitTest detekt lintDebug lintRelease minifyReleaseWithR8
 
       - name: Test, Lint and R8 Check (PRs and main)
         if: github.event_name != 'push' || github.ref != 'refs/heads/dev'
-        run: env -u ANDROID_PREFS_ROOT ./gradlew testDebugUnitTest lintDebug lintRelease minifyReleaseWithR8
+        run: env -u ANDROID_PREFS_ROOT ./gradlew testDebugUnitTest detekt lintDebug lintRelease minifyReleaseWithR8
 
       - name: Upload debug APK
         if: github.event_name == 'push' && github.ref == 'refs/heads/dev'

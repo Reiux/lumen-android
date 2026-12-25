@@ -115,8 +115,8 @@ data class LogEntry(
 object LumenLogger {
     private const val MAX_IN_MEMORY_LOGS = 3000
     private const val ROTATING_FILE_COUNT = 5
-    private const val MAX_FILE_SIZE_BYTES = 2L * 1024L * 1024L // 2 MB
-    private const val MAX_CRASH_LOG_BYTES = 512L * 1024L // 512 KB cap per crash log file
+    private const val MAX_FILE_SIZE_BYTES = 2L * 1024L * 1024L // 2 MiB
+    private const val MAX_CRASH_LOG_BYTES = 512L * 1024L // 512 KiB
     private const val BATCH_EMIT_DELAY_MS = 250L
 
     private var nextId = 0L
@@ -152,7 +152,6 @@ object LumenLogger {
     private var lastSnapshotMemMb = -1L
     private var lastSnapshotThreads = -1
 
-    // Redaction patterns
     private val emailPattern = Pattern.compile("(?i)[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\\.[a-zA-Z0-9-.]+")
     private val bearerPattern = Pattern.compile("(?i)(Bearer\\s+)[A-Za-z0-9_\\-\\./+=~:]+")
     private val sensitiveParamPattern = Pattern.compile(
@@ -210,7 +209,6 @@ object LumenLogger {
         startPeriodicSnapshot()
         startBatchEmitter()
 
-        // Append Session Start Marker to file log only when file logging is active
         writeSessionStartMarker()
 
         i("LumenLogger") {
@@ -272,7 +270,6 @@ object LumenLogger {
 
     fun isCategoryEnabled(category: LogCategory): Boolean = activeCategories[category] ?: true
 
-    // --- Redaction ---
     fun redact(text: String): String {
         var result = text
         val emailMatcher = emailPattern.matcher(result)
@@ -330,7 +327,6 @@ object LumenLogger {
         }
     }
 
-    // --- Category Resolver ---
     private fun inferCategory(tag: String): LogCategory {
         return when (tag.lowercase()) {
             "ui", "aboutui", "backupui", "foldersui", "accountsui", "settingsui", "nav", "navbar", "navrail" -> LogCategory.UI
@@ -347,7 +343,7 @@ object LumenLogger {
     }
 
     private fun shouldLog(level: LogLevel, tag: String): Boolean {
-        // Demoted categories in non-dev release builds
+        // Suppress noisy categories and sub-INFO levels unless verbose or dev diagnostics is on
         val category = inferCategory(tag)
         if (!isVerboseEnabled && !devDiagnosticsEnabled) {
             if (category == LogCategory.ANIM || category == LogCategory.INTERACTION || category == LogCategory.STORAGE) {
@@ -431,7 +427,6 @@ object LumenLogger {
         val redactedSuggestedAction = suggestedAction?.let { redact(it) }
 
         synchronized(memoryLogBuffer) {
-            // Collapse consecutive identical lines
             val lastEntry = memoryLogBuffer.peekLast()
             if (lastEntry != null &&
                 lastEntry.tag == tag &&
@@ -483,7 +478,6 @@ object LumenLogger {
                 }
             } catch (_: Throwable) {}
 
-            // Buffer handling
             if (memoryLogBuffer.size >= MAX_IN_MEMORY_LOGS) {
                 memoryLogBuffer.pollFirst()
                 _droppedEvents.value = droppedCounter.incrementAndGet()
@@ -525,7 +519,6 @@ object LumenLogger {
         }
     }
 
-    // --- Structured Logging Helpers ---
     fun logRunStart(
         runId: String,
         queuedCount: Int,
@@ -628,7 +621,6 @@ object LumenLogger {
         ) { "Backup run '$runId' BLOCKED: $userMessage ($suggestedAction)" }
     }
 
-    // --- Standard Lazy Logging API ---
     fun v(tag: String, opId: String? = null, tr: Throwable? = null, msg: () -> String) {
         log(LogLevel.VERBOSE, tag, opId, tr, messageProvider = msg)
     }
@@ -649,7 +641,6 @@ object LumenLogger {
         log(LogLevel.ERROR, tag, opId, tr, messageProvider = msg)
     }
 
-    // String overloads
     fun v(tag: String, message: String, tr: Throwable?) = log(LogLevel.VERBOSE, tag, null, tr) { message }
     fun d(tag: String, message: String, tr: Throwable?) = log(LogLevel.DEBUG, tag, null, tr) { message }
     fun i(tag: String, message: String, tr: Throwable?) = log(LogLevel.INFO, tag, null, tr) { message }
@@ -676,7 +667,6 @@ object LumenLogger {
         log(LogLevel.ERROR, tag, opId, tr) { message }
     }
 
-    // --- Timed Operation Helper ---
     inline fun <T> timed(tag: String, operation: String, opId: String? = null, block: () -> T): T {
         d(tag, opId = opId) { "[START] $operation" }
         val start = System.currentTimeMillis()
@@ -707,7 +697,6 @@ object LumenLogger {
         }
     }
 
-    // --- Animation Logging Helper ---
     fun animStart(
         name: String,
         target: String,
@@ -745,7 +734,6 @@ object LumenLogger {
         }
     }
 
-    // --- Global Uncaught Exception Handler ---
     private val isCrashHandlerInstalled = AtomicBoolean(false)
     fun installCrashHandler() {
         if (isCrashHandlerInstalled.compareAndSet(false, true)) {
@@ -786,7 +774,6 @@ object LumenLogger {
         }
     }
 
-    // --- Periodic 30s Snapshot ---
     private fun startPeriodicSnapshot() {
         snapshotJob?.cancel()
         snapshotJob = scope.launch {
@@ -804,7 +791,7 @@ object LumenLogger {
         val usedMemMb = (runtime.totalMemory() - runtime.freeMemory()) / (1024 * 1024)
         val activeThreads = Thread.activeCount()
 
-        // Only emit if memory or thread count changed meaningfully
+        // Emit only when memory delta >= 10 MB or thread count changed
         if (Math.abs(usedMemMb - lastSnapshotMemMb) >= 10 || activeThreads != lastSnapshotThreads) {
             lastSnapshotMemMb = usedMemMb
             lastSnapshotThreads = activeThreads

@@ -7,11 +7,13 @@ import android.os.Parcel
  * that accept [android.net.Uri] when `unitTests.returnDefaultValues = true`
  * stubs out [Uri.parse].
  */
-class TestUri(
+open class TestUri(
     private val raw: String,
     private val schemeValue: String?,
     private val authorityValue: String?,
-    private val pathValue: String? = null
+    private val pathValue: String? = null,
+    private val portValue: Int = -1,
+    private val userInfoValue: String? = null
 ) : Uri() {
     override fun getScheme(): String? = schemeValue
     override fun getAuthority(): String? = authorityValue
@@ -22,15 +24,15 @@ class TestUri(
         pathValue?.split('/')?.filter { it.isNotEmpty() } ?: emptyList()
     override fun getLastPathSegment(): String? = pathSegments.lastOrNull()
     override fun getHost(): String? = authorityValue?.substringBefore(':')
-    override fun getPort(): Int = -1
+    override fun getPort(): Int = portValue
     override fun getQuery(): String? = null
     override fun getEncodedQuery(): String? = null
     override fun getFragment(): String? = null
     override fun getEncodedFragment(): String? = null
     override fun getSchemeSpecificPart(): String = raw.substringAfter(':', "")
     override fun getEncodedSchemeSpecificPart(): String = schemeSpecificPart
-    override fun getUserInfo(): String? = null
-    override fun getEncodedUserInfo(): String? = null
+    override fun getUserInfo(): String? = userInfoValue
+    override fun getEncodedUserInfo(): String? = userInfoValue
     override fun isHierarchical(): Boolean = true
     override fun isRelative(): Boolean = schemeValue == null
     override fun buildUpon(): Builder = throw UnsupportedOperationException("Not needed in unit tests")

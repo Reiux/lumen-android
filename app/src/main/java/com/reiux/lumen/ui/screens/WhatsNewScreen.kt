@@ -360,9 +360,9 @@ private fun LazyListScope.whatsNewReleaseAndFooterItems(
                     AnimatedVisibility(
                         visible = showNewBadge,
                         enter = fadeIn(motionScheme.fastEffectsSpec()) +
-                            scaleIn(motionScheme.fastSpatialSpec()),
+                            scaleIn(motionScheme.fastSpatialSpec(), initialScale = 0.92f),
                         exit = fadeOut(motionScheme.fastEffectsSpec()) +
-                            scaleOut(motionScheme.fastSpatialSpec())
+                            scaleOut(motionScheme.fastSpatialSpec(), targetScale = 0.92f)
                     ) {
                         Surface(
                             shape = RoundedCornerShape(100.dp),
@@ -498,9 +498,9 @@ private fun WhatsNewItemRow(
             AnimatedVisibility(
                 visible = isUnread,
                 enter = fadeIn(motionScheme.fastEffectsSpec()) +
-                    scaleIn(motionScheme.fastSpatialSpec()),
+                    scaleIn(motionScheme.fastSpatialSpec(), initialScale = 0.92f),
                 exit = fadeOut(motionScheme.fastEffectsSpec()) +
-                    scaleOut(motionScheme.fastSpatialSpec())
+                    scaleOut(motionScheme.fastSpatialSpec(), targetScale = 0.92f)
             ) {
                 Box(
                     modifier = Modifier

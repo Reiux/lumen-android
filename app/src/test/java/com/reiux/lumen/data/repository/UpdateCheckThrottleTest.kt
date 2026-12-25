@@ -589,6 +589,8 @@ class UpdateCheckThrottleTest {
     @Test
     fun testCheckForUpdates_apiRateLimited403_fallsBackToWebReleaseRedirect() {
         val expectedAssetName = if (BuildConfig.DEBUG) "lumen-test-debug.apk" else "lumen-release.apk"
+        val validSha = "e".repeat(64)
+        val notesBody = "# Lumen 1.4.0\n- Fixed update check\n\n$validSha  $expectedAssetName"
         val fallbackClient = OkHttpClient.Builder()
             .addInterceptor(Interceptor { chain ->
                 val req = chain.request()
@@ -629,7 +631,7 @@ class UpdateCheckThrottleTest {
                             .protocol(Protocol.HTTP_1_1)
                             .code(200)
                             .message("OK")
-                            .body("# Lumen 1.4.0\n- Fixed update check".toResponseBody("text/plain".toMediaType()))
+                            .body(notesBody.toResponseBody("text/plain".toMediaType()))
                             .build()
                     }
                     else -> fail("Unexpected request: ${req.method} $url").let { error("unreachable") }
@@ -647,7 +649,8 @@ class UpdateCheckThrottleTest {
             "https://github.com/Reiux/lumen-android/releases/download/v1.4.0/$expectedAssetName",
             update.downloadUrl
         )
-        assertEquals("# Lumen 1.4.0\n- Fixed update check", update.releaseNotes)
+        assertEquals(notesBody, update.releaseNotes)
+        assertEquals(validSha, update.expectedSha256)
     }
 
     @Test

@@ -176,7 +176,7 @@ fun UpdateBottomSheet(
                         )
                         Text(
                             text = "$downloadProgress%",
-                            style = MaterialTheme.typography.labelMedium,
+                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.primary
                         )
@@ -265,14 +265,64 @@ fun UpdateBottomSheet(
     }
 }
 
+internal data class ApkSigningSnapshot(
+    val currentSigners: Set<String>,
+    val historySigners: Set<String>,
+    val hasMultipleSigners: Boolean
+)
+
+internal data class ApkUpgradeValidationInput(
+    val archivePackage: String?,
+    val installedPackage: String,
+    val archiveVersionCode: Long,
+    val installedVersionCode: Long,
+    val archiveSigning: ApkSigningSnapshot,
+    val installedSigning: ApkSigningSnapshot
+)
+
+internal fun validateApkUpgrade(input: ApkUpgradeValidationInput): String? {
+    if (input.archivePackage != input.installedPackage) {
+        return "Security check failed: Package name mismatch"
+    }
+    if (input.archiveVersionCode < input.installedVersionCode) {
+        return "Security check failed: Update version is older than installed app"
+    }
+    val archCur = input.archiveSigning.currentSigners
+    val instCur = input.installedSigning.currentSigners
+    if (archCur.isEmpty() || instCur.isEmpty()) {
+        return "Security check failed: APK signature mismatch"
+    }
+    val matches = if (input.archiveSigning.hasMultipleSigners || input.installedSigning.hasMultipleSigners) {
+        archCur == instCur
+    } else {
+        archCur == instCur || input.archiveSigning.historySigners.containsAll(instCur)
+    }
+    return if (matches) null else "Security check failed: APK signature mismatch"
+}
+
+private fun deleteRejectedApk(apkFile: File) {
+    try {
+        if (apkFile.exists()) apkFile.delete()
+    } catch (_: Exception) {}
+}
+
+private fun packageVersionCode(pkgInfo: android.content.pm.PackageInfo): Long =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        pkgInfo.longVersionCode
+    } else {
+        @Suppress("DEPRECATION")
+        pkgInfo.versionCode.toLong()
+    }
+
 fun launchApkInstall(context: Context, apkFile: File) {
     try {
         if (!apkFile.exists() || apkFile.length() <= 0L || !apkFile.name.endsWith(".apk", ignoreCase = true)) {
+            deleteRejectedApk(apkFile)
             android.widget.Toast.makeText(context, "Invalid update package", android.widget.Toast.LENGTH_SHORT).show()
             return
         }
 
-        // Verify package archive integrity, package name, and signing certificate matching
+        // Verify APK integrity, exact package name, version monotonicity, and signing cert match
         val pm = context.packageManager
         val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES
@@ -282,22 +332,26 @@ fun launchApkInstall(context: Context, apkFile: File) {
         }
         val archiveInfo = getPackageArchiveInfoWithRetry(pm, apkFile, flags)
         if (archiveInfo == null) {
+            deleteRejectedApk(apkFile)
             LumenLogger.w("Update") { "getPackageArchiveInfo returned null for ${apkFile.absolutePath}; refusing to install unverified archive" }
             android.widget.Toast.makeText(context, "Security check failed: could not verify update package", android.widget.Toast.LENGTH_LONG).show()
             return
         }
-        val expectedPackage = context.packageName.removeSuffix(".dev")
-        val archivePackage = archiveInfo.packageName.removeSuffix(".dev")
-        if (archivePackage != expectedPackage) {
-            android.widget.Toast.makeText(context, "Security check failed: Package name mismatch", android.widget.Toast.LENGTH_LONG).show()
-            return
-        }
 
         val installedInfo = pm.getPackageInfo(context.packageName, flags)
-        val archiveDigests = extractSigningDigests(archiveInfo)
-        val installedDigests = extractSigningDigests(installedInfo)
-        if (archiveDigests.isEmpty() || archiveDigests.intersect(installedDigests).isEmpty()) {
-            android.widget.Toast.makeText(context, "Security check failed: APK signature mismatch", android.widget.Toast.LENGTH_LONG).show()
+        val rejection = validateApkUpgrade(
+            ApkUpgradeValidationInput(
+                archivePackage = archiveInfo.packageName,
+                installedPackage = context.packageName,
+                archiveVersionCode = packageVersionCode(archiveInfo),
+                installedVersionCode = packageVersionCode(installedInfo),
+                archiveSigning = extractSigningSnapshot(archiveInfo),
+                installedSigning = extractSigningSnapshot(installedInfo)
+            )
+        )
+        if (rejection != null) {
+            deleteRejectedApk(apkFile)
+            android.widget.Toast.makeText(context, rejection, android.widget.Toast.LENGTH_LONG).show()
             return
         }
 
@@ -333,19 +387,8 @@ private fun launchInstaller(context: Context, apkFile: File) {
     context.startActivity(intent)
 }
 
-private fun extractSigningDigests(pkgInfo: android.content.pm.PackageInfo): Set<String> {
-    val signatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-        val signingInfo = pkgInfo.signingInfo ?: return emptySet()
-        if (signingInfo.hasMultipleSigners()) {
-            signingInfo.apkContentsSigners
-        } else {
-            signingInfo.signingCertificateHistory
-        }
-    } else {
-        @Suppress("DEPRECATION")
-        pkgInfo.signatures
-    } ?: return emptySet()
-
+private fun digestSignatures(signatures: Array<android.content.pm.Signature>?): Set<String> {
+    if (signatures == null) return emptySet()
     val md = java.security.MessageDigest.getInstance("SHA-256")
     return signatures.mapNotNull { sig ->
         try {
@@ -354,6 +397,26 @@ private fun extractSigningDigests(pkgInfo: android.content.pm.PackageInfo): Set<
             null
         }
     }.toSet()
+}
+
+private fun extractSigningSnapshot(pkgInfo: android.content.pm.PackageInfo): ApkSigningSnapshot {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        val signingInfo = pkgInfo.signingInfo ?: return ApkSigningSnapshot(emptySet(), emptySet(), false)
+        val current = digestSignatures(signingInfo.apkContentsSigners)
+        val history = digestSignatures(signingInfo.signingCertificateHistory)
+        return ApkSigningSnapshot(
+            currentSigners = current,
+            historySigners = history.ifEmpty { current },
+            hasMultipleSigners = signingInfo.hasMultipleSigners()
+        )
+    }
+    @Suppress("DEPRECATION")
+    val legacy = digestSignatures(pkgInfo.signatures)
+    return ApkSigningSnapshot(
+        currentSigners = legacy,
+        historySigners = legacy,
+        hasMultipleSigners = legacy.size > 1
+    )
 }
 
 fun stripDownloadsSection(rawText: String): String {
@@ -374,14 +437,14 @@ fun stripDownloadsSection(rawText: String): String {
             if (headerRegex.matches(trimmed)) {
                 skippingDownloads = false
             } else {
-                // Skip lines inside the Downloads section (including its trailing --- divider)
+                // Drop Downloads section and its trailing divider
                 continue
             }
         }
         keptLines.add(rawLine)
     }
 
-    // Trim trailing blank lines and trailing horizontal rules so the sheet ends cleanly
+    // Strip trailing blank lines and horizontal rules
     while (keptLines.isNotEmpty()) {
         val last = keptLines.last().trim()
         if (last.isEmpty() || hrRegex.matches(last)) {
@@ -425,7 +488,6 @@ fun parseSimpleMarkdown(
         val line = rawLine.trim()
         
         when {
-            // Horizontal rule separator (---, ***, ___)
             line.matches(hrRegex) -> {
                 builder.withStyle(
                     androidx.compose.ui.text.SpanStyle(
@@ -498,7 +560,6 @@ private fun appendInlineMarkdown(
     codeBgColor: androidx.compose.ui.graphics.Color = androidx.compose.ui.graphics.Color.Unspecified,
     codeTextColor: androidx.compose.ui.graphics.Color = androidx.compose.ui.graphics.Color.Unspecified
 ) {
-    // Regex matching inline code `code`, bold **text**, or italic *text*
     val inlineRegex = Regex("(`[^`]+`|\\*\\*.*?\\*\\*|\\*.*?\\*)")
     var lastIndex = 0
 
@@ -509,7 +570,6 @@ private fun appendInlineMarkdown(
 
         val match = matchResult.value
         when {
-            // Inline code `example`
             match.startsWith("`") && match.endsWith("`") && match.length >= 2 -> {
                 val codeContent = match.substring(1, match.length - 1)
                 builder.withStyle(
@@ -523,14 +583,12 @@ private fun appendInlineMarkdown(
                     append(" $codeContent ")
                 }
             }
-            // Bold **text**
             match.startsWith("**") && match.endsWith("**") && match.length >= 4 -> {
                 val boldContent = match.substring(2, match.length - 2)
                 builder.withStyle(androidx.compose.ui.text.SpanStyle(fontWeight = FontWeight.Bold)) {
                     append(boldContent)
                 }
             }
-            // Italic *text*
             match.startsWith("*") && match.endsWith("*") && match.length >= 2 -> {
                 val italicContent = match.substring(1, match.length - 1)
                 builder.withStyle(androidx.compose.ui.text.SpanStyle(fontStyle = androidx.compose.ui.text.font.FontStyle.Italic)) {

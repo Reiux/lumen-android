@@ -102,7 +102,6 @@ fun OemBackgroundGuideDialog(
 
                 Spacer(modifier = Modifier.height(14.dp))
 
-                // Selectable Brand Chips
                 Text(
                     text = stringResource(R.string.oem_guide_select_brand),
                     style = MaterialTheme.typography.labelMedium,
@@ -133,7 +132,6 @@ fun OemBackgroundGuideDialog(
 
                 Spacer(modifier = Modifier.height(16.dp))
 
-                // Brand Specific Instruction Card
                 Surface(
                     shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerHighest,

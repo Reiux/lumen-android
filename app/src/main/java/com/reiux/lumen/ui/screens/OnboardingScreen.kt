@@ -160,7 +160,6 @@ fun OnboardingScreen(
         }
     }
 
-    // Dynamic permission states
     var mediaPermissionState by remember { mutableStateOf(context.mediaPermissionState()) }
     var hasNotificationPermission by remember { mutableStateOf(checkNotificationPermission(context)) }
     var hasBackgroundPermission by remember { mutableStateOf(DeviceConditions.isIgnoringBatteryOptimizations(context)) }
@@ -412,14 +411,12 @@ fun OnboardingScreen(
             val isTallViewport = maxHeight >= 560.dp
 
             if (isTabletop) {
-                // Tabletop Fold Mode: Header & illustration on angled top half, interactive cards & actions below the crease
                 TabletopSplitLayout(
                     modifier = Modifier
                         .fillMaxSize()
                         .windowInsetsPadding(WindowInsets.safeDrawing)
                         .padding(horizontal = 24.dp, vertical = 12.dp),
                     topContent = {
-                        // Top angled half: Back button row + centered OnboardingStepLeftHeader
                         Column(
                             modifier = Modifier
                                 .align(Alignment.Center)
@@ -467,7 +464,6 @@ fun OnboardingScreen(
                         }
                     },
                     bottomContent = {
-                        // Bottom flat touch deck: Interactive page cards + pager dots + action button
                         Column(
                             modifier = Modifier
                                 .align(Alignment.Center)
@@ -601,8 +597,7 @@ fun OnboardingScreen(
                     }
                 )
             } else if (isTwoPane) {
-                // Split Layout (Landscape / Tablet / Unfolded Foldable)
-                // Shared top bar + bottom bar ensure Left and Right panes share the exact same vertical centerline.
+                // Shared top/bottom bars keep left and right panes vertically centered
                 val paneGap = if (isTallViewport) 32.dp else 24.dp
                 val leftPaneWeight = if (isTallViewport) 1f else 0.42f
                 val rightPaneWeight = if (isTallViewport) 1f else 0.58f
@@ -615,7 +610,6 @@ fun OnboardingScreen(
                         .widthIn(max = 1080.dp)
                         .padding(horizontal = 24.dp, vertical = 12.dp)
                 ) {
-                    // Shared Top Row (Back button)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
@@ -647,7 +641,6 @@ fun OnboardingScreen(
 
                     Spacer(modifier = Modifier.height(8.dp))
 
-                    // Shared Middle 2-Pane Row: exact same top & bottom bounds for both halves
                     Row(
                         modifier = Modifier
                             .weight(1f)
@@ -726,7 +719,6 @@ fun OnboardingScreen(
 
                     Spacer(modifier = Modifier.height(12.dp))
 
-                    // Shared Bottom Row: Pager Indicator (left) aligned vertically with CTA Button (right)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(paneGap),
@@ -790,7 +782,6 @@ fun OnboardingScreen(
                     }
                 }
             } else {
-                // Single-Column Layout (Portrait / Compact & Unfolded Foldables)
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
@@ -1244,9 +1235,6 @@ private fun OnboardingStepLeftHeader(page: Int) {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Page 0: Welcome to Lumen
-// ---------------------------------------------------------------------------
 @Composable
 private fun OnboardingWelcomePage(
     isTwoPane: Boolean = false,
@@ -1348,9 +1336,6 @@ private fun OnboardingWelcomePage(
     }
 }
 
-// ---------------------------------------------------------------------------
-// Page 1: Permissions
-// ---------------------------------------------------------------------------
 @Composable
 private fun OnboardingPermissionsPage(
     mediaPermissionState: MediaPermissionState,
@@ -1447,7 +1432,6 @@ private fun OnboardingPermissionsPage(
 
         Spacer(modifier = Modifier.height(16.dp))
 
-        // OEM Background Setup & Skin Detection Card
         val detectedBrand = remember { OemIntentHelper.detectCurrentBrand() }
         val brandName = remember { detectedBrand.displayName }
         var showOemDialog by rememberSaveable { mutableStateOf(false) }
@@ -1527,9 +1511,6 @@ private fun OnboardingPermissionsPage(
     }
 }
 
-// ---------------------------------------------------------------------------
-// Page 2: Connect Account
-// ---------------------------------------------------------------------------
 @Composable
 private fun OnboardingAccountPage(
     selectedAccount: com.reiux.lumen.data.model.GoogleAccount?,
@@ -1700,9 +1681,6 @@ private fun OnboardingAccountPage(
     }
 }
 
-// ---------------------------------------------------------------------------
-// Page 3: Folders to Sync
-// ---------------------------------------------------------------------------
 @Composable
 private fun OnboardingFoldersPage(
     folders: List<com.reiux.lumen.data.model.BackupFolder>,
@@ -1838,9 +1816,6 @@ private fun OnboardingFoldersPage(
     }
 }
 
-// ---------------------------------------------------------------------------
-// Page 4: Preferences & Style
-// ---------------------------------------------------------------------------
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun OnboardingPreferencesPage(
@@ -2006,7 +1981,6 @@ private fun OnboardingPreferencesPage(
 
         Spacer(modifier = Modifier.height(16.dp))
 
-        // Theme selection
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = groupedCardShape(GroupPosition.Single),
@@ -2047,9 +2021,6 @@ private fun OnboardingPreferencesPage(
     }
 }
 
-// ---------------------------------------------------------------------------
-// Page 5: All Set / Ready to Go
-// ---------------------------------------------------------------------------
 @Composable
 private fun OnboardingCompletionPage(
     isTwoPane: Boolean = false,
@@ -2129,9 +2100,6 @@ private fun OnboardingCompletionPage(
     }
 }
 
-// ---------------------------------------------------------------------------
-// Helpers and Cards
-// ---------------------------------------------------------------------------
 @Composable
 private fun FeatureHighlightCard(
     icon: ImageVector,

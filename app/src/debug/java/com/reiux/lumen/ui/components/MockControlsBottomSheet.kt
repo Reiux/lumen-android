@@ -83,6 +83,7 @@ fun MockControlsBottomSheet(
     simulateMissingAlbum: Boolean,
     forcedSeason: String,
     onDismiss: () -> Unit,
+    onHideFab: () -> Unit = {},
     onExitMockMode: () -> Unit,
     onToggleMockCondition: () -> Unit,
     onAddMockFiles: () -> Unit,
@@ -108,7 +109,7 @@ fun MockControlsBottomSheet(
     val haptic = LocalHapticFeedback.current
     val motionScheme = MaterialTheme.motionScheme
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
-    val tabs = listOf("Backup", "Safety", "Prompts", "Fun")
+    val tabs = listOf("Backup", "Safety", "Prompts", "Fun", "v1.4")
     val foldPosture = LocalFoldPosture.current
     val screenHeightDp = LocalConfiguration.current.screenHeightDp.dp
     val tabletopHeightMod = if (foldPosture.isTabletop) {
@@ -132,7 +133,6 @@ fun MockControlsBottomSheet(
                 .padding(top = 4.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Header row
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -162,6 +162,17 @@ fun MockControlsBottomSheet(
                 )
 
                 ExpressiveTonalButton(
+                    onClick = onHideFab,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        text = "Hide FAB",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+
+                ExpressiveTonalButton(
                     onClick = {
                         onDismiss()
                         onExitMockMode()
@@ -180,7 +191,6 @@ fun MockControlsBottomSheet(
                 }
             }
 
-            // Connected M3E TonalToggleButton category bar
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)
@@ -215,7 +225,6 @@ fun MockControlsBottomSheet(
                 }
             }
 
-            // Tab content
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -285,7 +294,7 @@ fun MockControlsBottomSheet(
                             }
                         )
 
-                        else -> FunControlsTab(
+                        3 -> FunControlsTab(
                             forcedSeason = forcedSeason,
                             onSelectSeason = onSelectSeason,
                             onTriggerSeasonalGreeting = onTriggerSeasonalGreeting,
@@ -301,6 +310,8 @@ fun MockControlsBottomSheet(
                             onTriggerLateNight = onTriggerLateNight,
                             onTriggerMilestone = onTriggerMilestone
                         )
+
+                        else -> MockV14ControlsTab(onDismissSheet = onDismiss)
                     }
                 }
             }

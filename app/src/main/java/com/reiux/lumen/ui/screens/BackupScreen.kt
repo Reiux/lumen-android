@@ -84,8 +84,11 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.CloudUpload
+import androidx.compose.material.icons.rounded.DataSaverOn
+import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material.icons.rounded.Error
 import androidx.compose.material.icons.rounded.ErrorOutline
@@ -108,6 +111,7 @@ import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -143,7 +147,9 @@ import com.reiux.lumen.ui.components.ExpressiveButton
 import com.reiux.lumen.ui.components.ExpressiveIconButton
 import com.reiux.lumen.ui.components.ExpressiveLoadingIndicator
 import com.reiux.lumen.ui.components.ExpressiveTextButton
-import com.reiux.lumen.ui.components.PlayfulParticleBurstOverlay
+import com.reiux.lumen.ui.components.matrixTerminalBorder
+import com.reiux.lumen.ui.components.prismLuxuryBorder
+import com.reiux.lumen.ui.components.seasonalAccentBorder
 import com.reiux.lumen.ui.components.ExpressiveTonalButton
 import com.reiux.lumen.ui.components.ExpressiveWavyLinearProgress
 import com.reiux.lumen.ui.components.GroupPosition
@@ -161,72 +167,8 @@ import java.io.File
 
 @Composable
 fun BackupScreen(
-    selectedAccount: GoogleAccount?,
-    accounts: List<GoogleAccount> = emptyList(),
-    remoteAlbums: List<com.reiux.lumen.data.network.GoogleAlbum> = emptyList(),
-    isUploading: Boolean,
-    isPaused: Boolean = false,
-    isOnline: Boolean = true,
-    simulateOffline: Boolean = false,
-    simulateMissingAlbum: Boolean = false,
-    currentUploadingItem: UploadItem?,
-    queue: List<UploadItem>,
-    completedCount: Int,
-    skippedCount: Int = 0,
-    storageSaverQuality: Boolean = false,
-    useQuota: Boolean = false,
-    uploadSpeed: String? = null,
-    conditionNotice: String? = null,
-    scanState: ScanState = ScanState.Idle,
-    developerModeUnlocked: Boolean = false,
-    isMockMode: Boolean = false,
-    hyperdriveAuraEnabled: Boolean = false,
-    unlockedPrismTheme: Boolean = false,
-    forcedSeason: String = "NONE",
-    onToggleMockCondition: () -> Unit = {},
-    onAddMockFiles: () -> Unit = {},
-    onToggleSimulateOffline: () -> Unit = {},
-    onToggleSimulateMissingAlbum: () -> Unit = {},
-    onExitMockMode: () -> Unit = {},
-    onStartBackup: () -> Unit,
-    onUploadFiles: (List<Uri>) -> Unit,
-    onUploadFilesWithAlbumTarget: (List<Uri>, GoogleAccount?, com.reiux.lumen.data.model.AlbumTargetMode, String?, String?) -> Unit = { _, _, _, _, _ -> },
-    onAddAlbum: (keyOrUrl: String, nickname: String, targetEmail: String?) -> com.reiux.lumen.data.network.GoogleAlbum = { k, n, e -> com.reiux.lumen.data.network.GoogleAlbum(k, n, e) },
-    onOpenAlbumManager: () -> Unit = {},
-    onPauseBackup: () -> Unit = {},
-    onResumeBackup: () -> Unit = {},
-    onCancelBackup: () -> Unit = {},
-    onCancelScan: () -> Unit = {},
-    onClearCompleted: () -> Unit,
-    onRetryFailed: () -> Unit = {},
-    onRetryItem: (String) -> Unit = {},
-    triggerPickMediaNonce: Int = 0,
-    onConsumedPickMedia: () -> Unit = {},
-    onSelectAccount: (GoogleAccount) -> Unit = {},
-    shouldShowAccountSwipeNudge: Boolean = false,
-    accountSwipeNudgeNonce: Int = 0,
-    scrollToAccountForNudge: Boolean = false,
-    onConsumedScrollToAccountForNudge: () -> Unit = {},
-    onAccountSwipeNudgeShown: () -> Unit = {},
-    onReplayAccountSwipeNudge: () -> Unit = {},
-    addAccountError: String? = null,
-    isAddingAccount: Boolean = false,
-    onAddAccountToken: (String) -> Unit = {},
-    onAddAccountCredential: (String) -> Unit = {},
-    onRemoveAccount: (String) -> Unit = {},
-    onClearAddAccountError: () -> Unit = {},
-    onNavigateToAccounts: () -> Unit,
-    accountBlock: AccountBlock? = null,
-    onUnlockPrismTheme: () -> Unit = {},
-    onTriggerLightsOff: () -> Unit = {},
-    onSimulateLargeScan: () -> Unit = {},
-    onSimulateUpdateAvailable: () -> Unit = {},
-    onSimulateBlock: (AuthFailureKind) -> Unit = {},
-    onClearBlock: () -> Unit = {},
-    isAlbumsScreenOpen: Boolean = false,
-    externalForcedPunTitle: String? = null,
-    externalEmptyStateSubtitle: String? = null,
-    externalShakeFlickerNonce: Int = 0,
+    state: BackupUiState,
+    actions: BackupActions,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -234,124 +176,34 @@ fun BackupScreen(
     var hasPendingReauth by rememberSaveable { mutableStateOf(false) }
     var showRestrictedRemoveDialog by rememberSaveable { mutableStateOf(false) }
     var showAccountSwitchBlockedDialog by rememberSaveable { mutableStateOf(false) }
-
-    if (showAccountSwitchBlockedDialog) {
-        val accountName = selectedAccount?.displayName ?: selectedAccount?.email ?: stringResource(R.string.accounts_active_fallback)
-        com.reiux.lumen.ui.components.ExpressiveAlertDialog(
-            onDismissRequest = { showAccountSwitchBlockedDialog = false },
-            icon = Icons.Rounded.CloudSync,
-            title = stringResource(R.string.backup_upload_in_progress_title),
-            tone = com.reiux.lumen.ui.components.ExpressiveDialogTone.TERTIARY,
-            confirmText = stringResource(R.string.btn_got_it),
-            onConfirm = { showAccountSwitchBlockedDialog = false }
-        ) {
-            Text(
-                text = stringResource(R.string.backup_upload_in_progress_msg, accountName),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-    }
-
-    val handleSelectAccount: (GoogleAccount) -> Unit = { targetAccount ->
-        if (isUploading && targetAccount.email != selectedAccount?.email) {
-            showAccountSwitchBlockedDialog = true
-            Toast.makeText(context, context.getString(R.string.toast_cannot_switch_uploading), Toast.LENGTH_SHORT).show()
-        } else {
-            onSelectAccount(targetAccount)
-        }
-    }
-
-    if (showSignInDialog) {
-        com.reiux.lumen.ui.components.GoogleSignInWebViewDialog(
-            onDismiss = {
-                showSignInDialog = false
-                onClearAddAccountError()
-            },
-            onTokenCaptured = {
-                hasPendingReauth = true
-                onAddAccountToken(it)
-                showSignInDialog = false
-            },
-            disclaimerText = stringResource(R.string.backup_sign_in_prompt, accountBlock?.accountEmail.orEmpty())
-        )
-    }
-
-    var wasAddingAccount by remember { mutableStateOf(isAddingAccount) }
-    LaunchedEffect(accountBlock, isAddingAccount, addAccountError) {
-        val finishedAddingAccount = wasAddingAccount && !isAddingAccount
-        wasAddingAccount = isAddingAccount
-        if (addAccountError == null && (accountBlock == null || finishedAddingAccount)) {
-            hasPendingReauth = false
-        }
-    }
-
-    if (hasPendingReauth && addAccountError != null) {
-        com.reiux.lumen.ui.components.ExpressiveAlertDialog(
-            onDismissRequest = {
-                hasPendingReauth = false
-                onClearAddAccountError()
-            },
-            icon = Icons.Rounded.ErrorOutline,
-            title = stringResource(R.string.dialog_auth_error_title),
-            tone = com.reiux.lumen.ui.components.ExpressiveDialogTone.ERROR,
-            isDestructiveConfirm = false,
-            confirmText = stringResource(R.string.btn_try_again),
-            onConfirm = {
-                onClearAddAccountError()
-                showSignInDialog = true
-            },
-            dismissText = stringResource(R.string.btn_cancel),
-            onDismissAction = {
-                hasPendingReauth = false
-                onClearAddAccountError()
-            }
-        ) {
-            com.reiux.lumen.ui.components.ExpressiveDialogCallout(
-                tone = com.reiux.lumen.ui.components.ExpressiveDialogTone.ERROR
-            ) {
-                Text(
-                    text = addAccountError,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onErrorContainer
-                )
-            }
-        }
-    }
-
-    if (showRestrictedRemoveDialog && accountBlock != null) {
-        com.reiux.lumen.ui.components.ExpressiveAlertDialog(
-            onDismissRequest = { showRestrictedRemoveDialog = false },
-            icon = Icons.Rounded.PersonOff,
-            title = stringResource(R.string.dialog_remove_restricted_title),
-            tone = com.reiux.lumen.ui.components.ExpressiveDialogTone.ERROR,
-            confirmText = stringResource(R.string.btn_remove),
-            onConfirm = {
-                onRemoveAccount(accountBlock.accountEmail)
-                showRestrictedRemoveDialog = false
-                onClearBlock()
-            },
-            dismissText = stringResource(R.string.btn_cancel)
-        ) {
-            Text(
-                text = stringResource(R.string.dialog_remove_restricted_desc),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-    }
-
     var pendingPickedUriStrings by rememberSaveable(stateSaver = NullableStringListSaver) {
         mutableStateOf<List<String>?>(null)
     }
-    var mediaPermissionState by remember(isMockMode) {
-        mutableStateOf(if (isMockMode) MediaPermissionState.Full else context.mediaPermissionState())
+
+    val dialogState = remember { BackupDialogState() }
+    dialogState.showSignInDialog = showSignInDialog
+    dialogState.hasPendingReauth = hasPendingReauth
+    dialogState.showRestrictedRemoveDialog = showRestrictedRemoveDialog
+    dialogState.showAccountSwitchBlockedDialog = showAccountSwitchBlockedDialog
+    dialogState.pendingPickedUriStrings = pendingPickedUriStrings
+
+    val handleSelectAccount: (GoogleAccount) -> Unit = { targetAccount ->
+        if (state.isUploading && targetAccount.email != state.selectedAccount?.email) {
+            showAccountSwitchBlockedDialog = true
+            Toast.makeText(context, context.getString(R.string.toast_cannot_switch_uploading), Toast.LENGTH_SHORT).show()
+        } else {
+            actions.onSelectAccount(targetAccount)
+        }
+    }
+
+    var mediaPermissionState by remember(state.isMockMode) {
+        mutableStateOf(if (state.isMockMode) MediaPermissionState.Full else context.mediaPermissionState())
     }
     val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner, isMockMode) {
+    DisposableEffect(lifecycleOwner, state.isMockMode) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                mediaPermissionState = if (isMockMode) {
+                mediaPermissionState = if (state.isMockMode) {
                     MediaPermissionState.Full
                 } else {
                     context.mediaPermissionState()
@@ -359,87 +211,156 @@ fun BackupScreen(
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
-        }
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
-    val pendingPickedUris = remember(pendingPickedUriStrings) {
-        pendingPickedUriStrings?.map { Uri.parse(it) }
-    }
-    var pendingPickedFileNames by remember(pendingPickedUriStrings) { mutableStateOf<List<String>>(emptyList()) }
-    LaunchedEffect(pendingPickedUriStrings) {
-        val uris = pendingPickedUris
-        pendingPickedFileNames = if (uris.isNullOrEmpty()) {
-            emptyList()
-        } else {
-            withContext(kotlinx.coroutines.Dispatchers.IO) {
-                uris.take(5).map { uri ->
-                    com.reiux.lumen.util.MediaFileReader.getFileNameFromUri(context, uri)
-                }
-            }
-        }
-    }
-    val actualIsOffline = !isOnline || simulateOffline
 
-    if (pendingPickedUris != null && !isAlbumsScreenOpen) {
-        com.reiux.lumen.ui.components.ManualUploadDestinationDialog(
-            itemCount = pendingPickedUris.size,
-            fileNames = pendingPickedFileNames,
-            accounts = accounts,
-            activeAccount = selectedAccount,
-            remoteAlbums = remoteAlbums,
-            isOnline = !actualIsOffline,
-            onAddAlbum = onAddAlbum,
-            onOpenAlbumManager = onOpenAlbumManager,
-            onConfirm = { albumMode, customName, customNickname ->
-                onUploadFilesWithAlbumTarget(pendingPickedUris, selectedAccount, albumMode, customName, customNickname)
-                pendingPickedUriStrings = null
-            },
-            onConfirmWithAccount = { targetAccount, albumMode, customName, customNickname ->
-                onUploadFilesWithAlbumTarget(pendingPickedUris, targetAccount, albumMode, customName, customNickname)
-                pendingPickedUriStrings = null
-            },
-            onDismiss = { pendingPickedUriStrings = null }
-        )
-    }
+    BackupDialogsHost(
+        state = state,
+        actions = actions,
+        dialogState = dialogState,
+        onDismissAccountSwitchBlocked = { showAccountSwitchBlockedDialog = false },
+        onSetShowSignIn = { showSignInDialog = it },
+        onSetPendingReauth = { hasPendingReauth = it },
+        onDismissRestrictedRemove = { showRestrictedRemoveDialog = false },
+        onClearPendingPickedUris = { pendingPickedUriStrings = null },
+    )
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia()
     ) { uris ->
-        if (uris.isNotEmpty()) {
-            pendingPickedUriStrings = uris.map { it.toString() }
-        }
+        if (uris.isNotEmpty()) pendingPickedUriStrings = uris.map { it.toString() }
+    }
+    val documentPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) pendingPickedUriStrings = uris.map { it.toString() }
     }
 
-    LaunchedEffect(triggerPickMediaNonce) {
-        if (triggerPickMediaNonce > 0) {
-            onConsumedPickMedia()
+    LaunchedEffect(state.triggerPickMediaNonce) {
+        if (state.triggerPickMediaNonce > 0) {
+            actions.onConsumedPickMedia()
             photoPickerLauncher.launch(
                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
             )
         }
     }
 
-    val documentPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenMultipleDocuments()
-    ) { uris ->
-        if (uris.isNotEmpty()) {
-            pendingPickedUriStrings = uris.map { it.toString() }
-        }
+    val flickerAlpha = rememberShakeFlickerAlpha(state.externalShakeFlickerNonce)
+    val verifiedEpochMs by com.reiux.lumen.util.TrustedClock.verifiedEpochMs.collectAsState()
+    val activeSeason = remember(state.forcedSeason, verifiedEpochMs) {
+        EasterEggsManager.resolveActiveSeason(state.forcedSeason)
     }
 
+    val twoPaneQueueListState = rememberLazyListState()
+    val tabletopQueueListState = rememberLazyListState()
+    val portraitListState = rememberLazyListState()
+    val leftScrollState = rememberScrollState()
+    val tabletopBottomScrollState = rememberScrollState()
+    var accountCardTopPx by remember { mutableIntStateOf(0) }
+    var selectedQueueStatusFilter by rememberSaveable { mutableStateOf<String?>(null) }
+
+    val onPickPhotos: () -> Unit = {
+        photoPickerLauncher.launch(
+            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+        )
+    }
+    val onPickFiles: () -> Unit = {
+        documentPickerLauncher.launch(arrayOf("image/*", "video/*"))
+    }
+
+    val dashboardHeader: @Composable (Boolean) -> Unit = { includeBlockCard ->
+        BackupDashboardHeader(
+            state = state,
+            actions = actions,
+            activeSeason = activeSeason,
+            mediaPermissionState = mediaPermissionState,
+            includeBlockCard = includeBlockCard,
+            onSelectAccount = handleSelectAccount,
+            onSignInAgain = { showSignInDialog = true },
+            onRemoveRestrictedAccount = { showRestrictedRemoveDialog = true },
+            onAccountCardPositioned = { accountCardTopPx = it }
+        )
+    }
+
+    val heroCard: @Composable (AccountBlock?) -> Unit = { inlineBlock ->
+        HeroBackupCard(
+            state = state,
+            actions = actions,
+            inlineAccountBlock = inlineBlock,
+            onSignInAgain = { showSignInDialog = true },
+            onRemoveRestrictedAccount = { showRestrictedRemoveDialog = true },
+            onPickPhotos = onPickPhotos,
+            onPickFiles = onPickFiles
+        )
+    }
+
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val foldPosture = LocalFoldPosture.current
+        val isTabletop = foldPosture.isTabletop && maxHeight >= 520.dp
+        val isTwoPane = maxWidth >= 640.dp
+        val isTallViewport = maxHeight >= 560.dp
+
+        LaunchedEffect(state.scrollToAccountForNudge, isTwoPane, isTabletop) {
+            if (state.scrollToAccountForNudge) {
+                if (isTabletop || isTwoPane) {
+                    leftScrollState.animateScrollTo(accountCardTopPx)
+                } else {
+                    portraitListState.animateScrollToItem(0)
+                }
+                actions.onConsumedScrollToAccountForNudge()
+            }
+        }
+
+        when {
+            isTabletop -> BackupTabletopLayout(
+                state = state,
+                actions = actions,
+                isTwoPane = isTwoPane,
+                flickerAlpha = flickerAlpha,
+                leftScrollState = leftScrollState,
+                tabletopBottomScrollState = tabletopBottomScrollState,
+                tabletopQueueListState = tabletopQueueListState,
+                selectedQueueStatusFilter = selectedQueueStatusFilter,
+                onSelectQueueStatusFilter = { selectedQueueStatusFilter = it },
+                dashboardHeader = { dashboardHeader(true) },
+                heroCard = { heroCard(null) }
+            )
+
+            isTwoPane -> BackupTwoPaneLayout(
+                state = state,
+                actions = actions,
+                isTallViewport = isTallViewport,
+                flickerAlpha = flickerAlpha,
+                leftScrollState = leftScrollState,
+                twoPaneQueueListState = twoPaneQueueListState,
+                selectedQueueStatusFilter = selectedQueueStatusFilter,
+                onSelectQueueStatusFilter = { selectedQueueStatusFilter = it },
+                dashboardHeader = { dashboardHeader(false) },
+                heroCard = { heroCard(state.accountBlock) }
+            )
+
+            else -> BackupPortraitLayout(
+                state = state,
+                actions = actions,
+                flickerAlpha = flickerAlpha,
+                portraitListState = portraitListState,
+                selectedQueueStatusFilter = selectedQueueStatusFilter,
+                onSelectQueueStatusFilter = { selectedQueueStatusFilter = it },
+                dashboardHeader = { dashboardHeader(false) },
+                heroCard = { heroCard(state.accountBlock) }
+            )
+        }
+    }
+}
+
+@Composable
+private fun rememberShakeFlickerAlpha(externalShakeFlickerNonce: Int): Float {
+    val context = LocalContext.current
     var triggerShakeFlicker by remember { mutableStateOf(false) }
-
-    rememberShakeDetector {
-        triggerShakeFlicker = true
-    }
-
+    rememberShakeDetector { triggerShakeFlicker = true }
     LaunchedEffect(externalShakeFlickerNonce) {
-        if (externalShakeFlickerNonce > 0) {
-            triggerShakeFlicker = true
-        }
+        if (externalShakeFlickerNonce > 0) triggerShakeFlicker = true
     }
-
     val flickerAlpha = remember { Animatable(1f) }
     val flickerSpec = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
     LaunchedEffect(triggerShakeFlicker) {
@@ -462,627 +383,413 @@ fun BackupScreen(
             triggerShakeFlicker = false
         }
     }
+    return flickerAlpha.value
+}
 
-    val effectiveForcedPunTitle = if (isMockMode) externalForcedPunTitle else null
-    val showMockCompletionCelebration = effectiveForcedPunTitle != null
-    val activeSeason = EasterEggsManager.resolveActiveSeason(forcedSeason)
+@Composable
+private fun BackupDialogsHost(
+    state: BackupUiState,
+    actions: BackupActions,
+    dialogState: BackupDialogState,
+    onDismissAccountSwitchBlocked: () -> Unit,
+    onSetShowSignIn: (Boolean) -> Unit,
+    onSetPendingReauth: (Boolean) -> Unit,
+    onDismissRestrictedRemove: () -> Unit,
+    onClearPendingPickedUris: () -> Unit,
+) {
+    val context = LocalContext.current
 
-    LaunchedEffect(activeSeason) {
-        if (activeSeason != Season.NONE && !isMockMode) {
-            EasterEggsManager.checkSeasonalGreeting(context, activeSeason)
+    if (dialogState.showAccountSwitchBlockedDialog) {
+        val accountName = state.selectedAccount?.displayName
+            ?: state.selectedAccount?.email
+            ?: stringResource(R.string.accounts_active_fallback)
+        com.reiux.lumen.ui.components.ExpressiveAlertDialog(
+            onDismissRequest = onDismissAccountSwitchBlocked,
+            icon = Icons.Rounded.CloudSync,
+            title = stringResource(R.string.backup_upload_in_progress_title),
+            tone = com.reiux.lumen.ui.components.ExpressiveDialogTone.TERTIARY,
+            confirmText = stringResource(R.string.btn_got_it),
+            onConfirm = onDismissAccountSwitchBlocked
+        ) {
+            Text(
+                text = stringResource(R.string.backup_upload_in_progress_msg, accountName),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 
-    val missingAlbum = remoteAlbums.find { it.isMissing }
-    val hasMissingAlbum = simulateMissingAlbum || queue.any { it.status == UploadStatus.STOPPED }
+    if (dialogState.showSignInDialog) {
+        com.reiux.lumen.ui.components.GoogleSignInWebViewDialog(
+            onDismiss = {
+                onSetShowSignIn(false)
+                actions.onClearAddAccountError()
+            },
+            onTokenCaptured = {
+                onSetPendingReauth(true)
+                actions.onAddAccountToken(it)
+                onSetShowSignIn(false)
+            },
+            disclaimerText = stringResource(R.string.backup_sign_in_prompt, state.accountBlock?.accountEmail.orEmpty())
+        )
+    }
 
-    val twoPaneQueueListState = rememberLazyListState()
-    val tabletopQueueListState = rememberLazyListState()
-    val portraitListState = rememberLazyListState()
-    val leftScrollState = rememberScrollState()
-    val tabletopBottomScrollState = rememberScrollState()
-    var accountCardTopPx by remember { mutableIntStateOf(0) }
-    var selectedQueueStatusFilter by rememberSaveable { mutableStateOf<String?>(null) }
-
-    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-        val foldPosture = LocalFoldPosture.current
-        val isTabletop = foldPosture.isTabletop && maxHeight >= 520.dp
-        val isTwoPane = maxWidth >= 640.dp
-        val isTallViewport = maxHeight >= 560.dp
-
-        LaunchedEffect(scrollToAccountForNudge, isTwoPane, isTabletop) {
-            if (scrollToAccountForNudge) {
-                if (isTabletop || isTwoPane) {
-                    leftScrollState.animateScrollTo(accountCardTopPx)
-                } else {
-                    portraitListState.animateScrollToItem(1)
-                }
-                onConsumedScrollToAccountForNudge()
-            }
+    var wasAddingAccount by remember { mutableStateOf(state.isAddingAccount) }
+    LaunchedEffect(state.accountBlock, state.isAddingAccount, state.addAccountError) {
+        val finishedAddingAccount = wasAddingAccount && !state.isAddingAccount
+        wasAddingAccount = state.isAddingAccount
+        if (state.addAccountError == null && (state.accountBlock == null || finishedAddingAccount)) {
+            onSetPendingReauth(false)
         }
+    }
 
-        if (isTabletop) {
-            // Tabletop Fold Mode: Hero Dashboard on angled upper display, Recent Activity Queue on flat lower touch deck
-            TabletopSplitLayout(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 16.dp)
-                    .graphicsLayer { alpha = flickerAlpha.value },
-                topContent = {
-                    if (isTwoPane) {
-                        // Wide book-style foldable: 2-column Hero Dashboard (brand/account top-left, Hero card right)
-                        Row(
-                            modifier = Modifier
-                                .align(Alignment.TopCenter)
-                                .widthIn(max = 960.dp)
-                                .fillMaxSize()
-                                .padding(top = 6.dp, bottom = 4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(20.dp)
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .weight(0.95f)
-                                    .fillMaxHeight()
-                                    .verticalScroll(leftScrollState),
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                BackupTopHeader(
-                                    storageSaverQuality = storageSaverQuality,
-                                    useQuota = useQuota,
-                                    unlockedPrismTheme = unlockedPrismTheme,
-                                    activeSeason = activeSeason,
-                                    onUnlockPrismTheme = onUnlockPrismTheme
-                                )
-
-                                AccountStatusCard(
-                                    selectedAccount = selectedAccount,
-                                    accounts = accounts,
-                                    shouldShowSwipeNudge = shouldShowAccountSwipeNudge,
-                                    nudgeReplayNonce = accountSwipeNudgeNonce,
-                                    onSwipeNudgeShown = onAccountSwipeNudgeShown,
-                                    onSelectAccount = handleSelectAccount,
-                                    onNavigateToAccounts = onNavigateToAccounts,
-                                    modifier = Modifier.onGloballyPositioned { accountCardTopPx = it.positionInParent().y.toInt() }
-                                )
-
-                                if (mediaPermissionState == MediaPermissionState.PartialOnly) {
-                                    PartialMediaAccessBanner()
-                                }
-
-                                if (accountBlock != null) {
-                                    com.reiux.lumen.ui.components.AccountBlockCard(
-                                        block = accountBlock,
-                                        onSignInAgain = { showSignInDialog = true },
-                                        onRemoveAccount = { showRestrictedRemoveDialog = true },
-                                        onClearBlock = onClearBlock
-                                    )
-                                }
-                            }
-
-                            Column(
-                                modifier = Modifier
-                                    .weight(1.05f)
-                                    .fillMaxHeight()
-                                    .verticalScroll(tabletopBottomScrollState),
-                                verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically)
-                            ) {
-                                HeroBackupCard(
-                                    isUploading = isUploading,
-                                    isPaused = isPaused,
-                                    uploadSpeed = uploadSpeed,
-                                    currentUploadingItem = currentUploadingItem,
-                                    queue = queue,
-                                    completedCount = completedCount,
-                                    skippedCount = skippedCount,
-                                    conditionNotice = conditionNotice,
-                                    hasMissingAlbum = hasMissingAlbum,
-                                    missingAlbum = missingAlbum,
-                                    isOffline = actualIsOffline,
-                                    onOpenAlbums = onOpenAlbumManager,
-                                    scanState = scanState,
-                                    accountBlock = null,
-                                    showMockCompletionCelebration = showMockCompletionCelebration,
-                                    mockForcedPunTitle = effectiveForcedPunTitle,
-                                    selectedAccount = selectedAccount,
-                                    onStartBackup = onStartBackup,
-                                    onPauseBackup = onPauseBackup,
-                                    onResumeBackup = onResumeBackup,
-                                    onCancelBackup = onCancelBackup,
-                                    onCancelScan = onCancelScan,
-                                    onSignInAgain = { showSignInDialog = true },
-                                    onRemoveRestrictedAccount = { showRestrictedRemoveDialog = true },
-                                    onClearBlock = onClearBlock,
-                                    onPickPhotos = {
-                                        photoPickerLauncher.launch(
-                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
-                                        )
-                                    },
-                                    onPickFiles = {
-                                        documentPickerLauncher.launch(arrayOf("image/*", "video/*"))
-                                    }
-                                )
-                            }
-                        }
-                    } else {
-                        // Narrow clamshell Flip: top-aligned scrollable Hero Dashboard column
-                        Column(
-                            modifier = Modifier
-                                .align(Alignment.TopCenter)
-                                .widthIn(max = 680.dp)
-                                .fillMaxSize()
-                                .verticalScroll(leftScrollState)
-                                .padding(top = 6.dp, bottom = 4.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            BackupTopHeader(
-                                storageSaverQuality = storageSaverQuality,
-                                useQuota = useQuota,
-                                unlockedPrismTheme = unlockedPrismTheme,
-                                activeSeason = activeSeason,
-                                onUnlockPrismTheme = onUnlockPrismTheme
-                            )
-
-                            AccountStatusCard(
-                                selectedAccount = selectedAccount,
-                                accounts = accounts,
-                                shouldShowSwipeNudge = shouldShowAccountSwipeNudge,
-                                nudgeReplayNonce = accountSwipeNudgeNonce,
-                                onSwipeNudgeShown = onAccountSwipeNudgeShown,
-                                onSelectAccount = handleSelectAccount,
-                                onNavigateToAccounts = onNavigateToAccounts,
-                                modifier = Modifier.onGloballyPositioned { accountCardTopPx = it.positionInParent().y.toInt() }
-                            )
-
-                            if (mediaPermissionState == MediaPermissionState.PartialOnly) {
-                                PartialMediaAccessBanner()
-                            }
-
-                            if (accountBlock != null) {
-                                com.reiux.lumen.ui.components.AccountBlockCard(
-                                    block = accountBlock,
-                                    onSignInAgain = { showSignInDialog = true },
-                                    onRemoveAccount = { showRestrictedRemoveDialog = true },
-                                    onClearBlock = onClearBlock
-                                )
-                            }
-
-                            HeroBackupCard(
-                                isUploading = isUploading,
-                                isPaused = isPaused,
-                                uploadSpeed = uploadSpeed,
-                                currentUploadingItem = currentUploadingItem,
-                                queue = queue,
-                                completedCount = completedCount,
-                                skippedCount = skippedCount,
-                                conditionNotice = conditionNotice,
-                                hasMissingAlbum = hasMissingAlbum,
-                                missingAlbum = missingAlbum,
-                                isOffline = actualIsOffline,
-                                onOpenAlbums = onOpenAlbumManager,
-                                scanState = scanState,
-                                accountBlock = null,
-                                showMockCompletionCelebration = showMockCompletionCelebration,
-                                mockForcedPunTitle = effectiveForcedPunTitle,
-                                selectedAccount = selectedAccount,
-                                onStartBackup = onStartBackup,
-                                onPauseBackup = onPauseBackup,
-                                onResumeBackup = onResumeBackup,
-                                onCancelBackup = onCancelBackup,
-                                onCancelScan = onCancelScan,
-                                onSignInAgain = { showSignInDialog = true },
-                                onRemoveRestrictedAccount = { showRestrictedRemoveDialog = true },
-                                onClearBlock = onClearBlock,
-                                onPickPhotos = {
-                                    photoPickerLauncher.launch(
-                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
-                                    )
-                                },
-                                onPickFiles = {
-                                    documentPickerLauncher.launch(arrayOf("image/*", "video/*"))
-                                }
-                            )
-                        }
-                    }
-                },
-                bottomContent = {
-                    // Bottom flat touch deck: Recent Activity Queue
-                    RecentActivityPane(
-                        queue = queue,
-                        accounts = accounts,
-                        selectedQueueStatusFilter = selectedQueueStatusFilter,
-                        onSelectQueueStatusFilter = { selectedQueueStatusFilter = it },
-                        onRetryFailed = onRetryFailed,
-                        onClearCompleted = onClearCompleted,
-                        onRetryItem = onRetryItem,
-                        listState = tabletopQueueListState,
-                        isMockMode = isMockMode,
-                        externalEmptyStateSubtitle = externalEmptyStateSubtitle,
-                        isEmbeddedInScroll = false,
-                        modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .widthIn(max = if (isTwoPane) 960.dp else 680.dp)
-                            .fillMaxSize()
-                            .padding(top = 4.dp)
-                    )
-                }
-            )
-        } else if (isTwoPane) {
-            // Tablet / Landscape 2-Pane Adaptive Layout
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .wrapContentWidth(Alignment.CenterHorizontally)
-                    .widthIn(max = 1080.dp)
-                    .padding(horizontal = 16.dp)
-                    .graphicsLayer { alpha = flickerAlpha.value },
-                horizontalArrangement = Arrangement.spacedBy(if (isTallViewport) 28.dp else 16.dp)
-            ) {
-            // Left Pane: Controls & Hero Status
-            Column(
-                modifier = Modifier
-                    .weight(if (isTallViewport) 1f else 0.48f)
-                    .fillMaxHeight()
-                    .padding(top = 8.dp)
-                    .verticalScroll(leftScrollState),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                BackupTopHeader(
-                    storageSaverQuality = storageSaverQuality,
-                    useQuota = useQuota,
-                    unlockedPrismTheme = unlockedPrismTheme,
-                    activeSeason = activeSeason,
-                    onUnlockPrismTheme = onUnlockPrismTheme
-                )
-
-                AccountStatusCard(
-                    selectedAccount = selectedAccount,
-                    accounts = accounts,
-                    shouldShowSwipeNudge = shouldShowAccountSwipeNudge,
-                    nudgeReplayNonce = accountSwipeNudgeNonce,
-                    onSwipeNudgeShown = onAccountSwipeNudgeShown,
-                    onSelectAccount = handleSelectAccount,
-                    onNavigateToAccounts = onNavigateToAccounts,
-                    modifier = Modifier.onGloballyPositioned { accountCardTopPx = it.positionInParent().y.toInt() }
-                )
-
-                if (mediaPermissionState == MediaPermissionState.PartialOnly) {
-                    PartialMediaAccessBanner()
-                }
-
-                HeroBackupCard(
-                    isUploading = isUploading,
-                    isPaused = isPaused,
-                    uploadSpeed = uploadSpeed,
-                    currentUploadingItem = currentUploadingItem,
-                    queue = queue,
-                    completedCount = completedCount,
-                    skippedCount = skippedCount,
-                    conditionNotice = conditionNotice,
-                    hasMissingAlbum = hasMissingAlbum,
-                    missingAlbum = missingAlbum,
-                    isOffline = actualIsOffline,
-                    onOpenAlbums = onOpenAlbumManager,
-                    scanState = scanState,
-                    accountBlock = accountBlock,
-                    showMockCompletionCelebration = showMockCompletionCelebration,
-                    mockForcedPunTitle = effectiveForcedPunTitle,
-                    selectedAccount = selectedAccount,
-                    onStartBackup = onStartBackup,
-                    onPauseBackup = onPauseBackup,
-                    onResumeBackup = onResumeBackup,
-                    onCancelBackup = onCancelBackup,
-                    onCancelScan = onCancelScan,
-                    onSignInAgain = { showSignInDialog = true },
-                    onRemoveRestrictedAccount = { showRestrictedRemoveDialog = true },
-                    onClearBlock = onClearBlock,
-                    onPickPhotos = {
-                        photoPickerLauncher.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
-                        )
-                    },
-                    onPickFiles = {
-                        documentPickerLauncher.launch(arrayOf("image/*", "video/*"))
-                    }
-                )
-
-                Spacer(modifier = Modifier.height(16.dp))
+    if (dialogState.hasPendingReauth && state.addAccountError != null) {
+        com.reiux.lumen.ui.components.ExpressiveAlertDialog(
+            onDismissRequest = {
+                onSetPendingReauth(false)
+                actions.onClearAddAccountError()
+            },
+            icon = Icons.Rounded.ErrorOutline,
+            title = stringResource(R.string.dialog_auth_error_title),
+            tone = com.reiux.lumen.ui.components.ExpressiveDialogTone.ERROR,
+            isDestructiveConfirm = false,
+            confirmText = stringResource(R.string.btn_try_again),
+            onConfirm = {
+                actions.onClearAddAccountError()
+                onSetShowSignIn(true)
+            },
+            dismissText = stringResource(R.string.btn_cancel),
+            onDismissAction = {
+                onSetPendingReauth(false)
+                actions.onClearAddAccountError()
             }
-
-            // Right Pane: Upload Queue & Recent Activity
-            RecentActivityPane(
-                queue = queue,
-                accounts = accounts,
-                selectedQueueStatusFilter = selectedQueueStatusFilter,
-                onSelectQueueStatusFilter = { selectedQueueStatusFilter = it },
-                onRetryFailed = onRetryFailed,
-                onClearCompleted = onClearCompleted,
-                onRetryItem = onRetryItem,
-                listState = twoPaneQueueListState,
-                isMockMode = isMockMode,
-                externalEmptyStateSubtitle = externalEmptyStateSubtitle,
-                modifier = Modifier
-                    .weight(if (isTallViewport) 1f else 0.52f)
-                    .fillMaxHeight()
-                    .padding(top = 8.dp)
-            )
-        }
-    } else {
-        // Single-Column Layout (Phones & Narrow Foldables)
-        LazyColumn(
-            state = portraitListState,
-            modifier = Modifier
-                .fillMaxSize()
-                .wrapContentWidth(Alignment.CenterHorizontally)
-                .widthIn(max = 680.dp)
-                .padding(horizontal = 16.dp)
-                .graphicsLayer { alpha = flickerAlpha.value },
-            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            item {
-                Spacer(modifier = Modifier.height(10.dp))
-                BackupTopHeader(
-                    storageSaverQuality = storageSaverQuality,
-                    useQuota = useQuota,
-                    unlockedPrismTheme = unlockedPrismTheme,
-                    activeSeason = activeSeason,
-                    onUnlockPrismTheme = onUnlockPrismTheme
+            com.reiux.lumen.ui.components.ExpressiveDialogCallout(
+                tone = com.reiux.lumen.ui.components.ExpressiveDialogTone.ERROR
+            ) {
+                Text(
+                    text = state.addAccountError,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onErrorContainer
                 )
             }
+        }
+    }
 
-            item {
-                AccountStatusCard(
-                    selectedAccount = selectedAccount,
-                    accounts = accounts,
-                    shouldShowSwipeNudge = shouldShowAccountSwipeNudge,
-                    nudgeReplayNonce = accountSwipeNudgeNonce,
-                    onSwipeNudgeShown = onAccountSwipeNudgeShown,
-                    onSelectAccount = handleSelectAccount,
-                    onNavigateToAccounts = onNavigateToAccounts
-                )
-            }
+    if (dialogState.showRestrictedRemoveDialog && state.accountBlock != null) {
+        com.reiux.lumen.ui.components.ExpressiveAlertDialog(
+            onDismissRequest = onDismissRestrictedRemove,
+            icon = Icons.Rounded.PersonOff,
+            title = stringResource(R.string.dialog_remove_restricted_title),
+            tone = com.reiux.lumen.ui.components.ExpressiveDialogTone.ERROR,
+            confirmText = stringResource(R.string.btn_remove),
+            onConfirm = {
+                actions.onRemoveAccount(state.accountBlock.accountEmail)
+                onDismissRestrictedRemove()
+                actions.onClearBlock()
+            },
+            dismissText = stringResource(R.string.btn_cancel)
+        ) {
+            Text(
+                text = stringResource(R.string.dialog_remove_restricted_desc),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
 
-            if (mediaPermissionState == MediaPermissionState.PartialOnly) {
-                item {
-                    PartialMediaAccessBanner()
+    val pendingPickedUris = remember(dialogState.pendingPickedUriStrings) {
+        dialogState.pendingPickedUriStrings?.map { Uri.parse(it) }
+    }
+    var pendingPickedFileNames by remember(dialogState.pendingPickedUriStrings) {
+        mutableStateOf<List<String>>(emptyList())
+    }
+    LaunchedEffect(dialogState.pendingPickedUriStrings) {
+        val uris = pendingPickedUris
+        pendingPickedFileNames = if (uris.isNullOrEmpty()) {
+            emptyList()
+        } else {
+            withContext(kotlinx.coroutines.Dispatchers.IO) {
+                uris.take(5).map { uri ->
+                    com.reiux.lumen.util.MediaFileReader.getFileNameFromUri(context, uri)
                 }
             }
+        }
+    }
 
-            item {
-                HeroBackupCard(
-                    isUploading = isUploading,
-                    isPaused = isPaused,
-                    uploadSpeed = uploadSpeed,
-                    currentUploadingItem = currentUploadingItem,
-                    queue = queue,
-                    completedCount = completedCount,
-                    skippedCount = skippedCount,
-                    conditionNotice = conditionNotice,
-                    hasMissingAlbum = hasMissingAlbum,
-                    missingAlbum = missingAlbum,
-                    isOffline = actualIsOffline,
-                    onOpenAlbums = onOpenAlbumManager,
-                    scanState = scanState,
-                    accountBlock = accountBlock,
-                    showMockCompletionCelebration = showMockCompletionCelebration,
-                    mockForcedPunTitle = effectiveForcedPunTitle,
-                    selectedAccount = selectedAccount,
-                    onStartBackup = onStartBackup,
-                    onPauseBackup = onPauseBackup,
-                    onResumeBackup = onResumeBackup,
-                    onCancelBackup = onCancelBackup,
-                    onCancelScan = onCancelScan,
-                    onSignInAgain = { showSignInDialog = true },
-                    onRemoveRestrictedAccount = { showRestrictedRemoveDialog = true },
-                    onClearBlock = onClearBlock,
-                    onPickPhotos = {
-                        photoPickerLauncher.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
-                        )
-                    },
-                    onPickFiles = {
-                        documentPickerLauncher.launch(arrayOf("image/*", "video/*"))
-                    }
-                )
-            }
+    if (pendingPickedUris != null && !state.isAlbumsScreenOpen) {
+        com.reiux.lumen.ui.components.ManualUploadDestinationDialog(
+            itemCount = pendingPickedUris.size,
+            fileNames = pendingPickedFileNames,
+            accounts = state.accounts,
+            activeAccount = state.selectedAccount,
+            remoteAlbums = state.remoteAlbums,
+            isOnline = !state.actualIsOffline,
+            onAddAlbum = actions.onAddAlbum,
+            onOpenAlbumManager = actions.onOpenAlbumManager,
+            onConfirm = { albumMode, customName, customNickname ->
+                actions.onUploadFilesWithAlbumTarget(pendingPickedUris, state.selectedAccount, albumMode, customName, customNickname)
+                onClearPendingPickedUris()
+            },
+            onConfirmWithAccount = { targetAccount, albumMode, customName, customNickname ->
+                actions.onUploadFilesWithAlbumTarget(pendingPickedUris, targetAccount, albumMode, customName, customNickname)
+                onClearPendingPickedUris()
+            },
+            onDismiss = onClearPendingPickedUris
+        )
+    }
+}
 
-            item {
+@Composable
+private fun BackupDashboardHeader(
+    state: BackupUiState,
+    actions: BackupActions,
+    activeSeason: Season,
+    mediaPermissionState: MediaPermissionState,
+    includeBlockCard: Boolean,
+    onSelectAccount: (GoogleAccount) -> Unit,
+    onSignInAgain: () -> Unit,
+    onRemoveRestrictedAccount: () -> Unit,
+    onAccountCardPositioned: (Int) -> Unit,
+) {
+    BackupTopHeader(
+        state = state,
+        activeSeason = activeSeason,
+        actions = actions
+    )
+
+    AccountStatusCard(
+        state = state,
+        onSwipeNudgeShown = actions.onAccountSwipeNudgeShown,
+        onSelectAccount = onSelectAccount,
+        onNavigateToAccounts = actions.onNavigateToAccounts,
+        modifier = Modifier.onGloballyPositioned { onAccountCardPositioned(it.positionInParent().y.toInt()) }
+    )
+
+    if (mediaPermissionState == MediaPermissionState.PartialOnly) {
+        PartialMediaAccessBanner()
+    }
+
+    val activeTripOverride = state.activeAlbumOverride?.takeIf { ov ->
+        ov.isActive() && (ov.accountEmail.isNullOrBlank() || ov.accountEmail.equals(state.selectedAccount?.email, ignoreCase = true))
+    }
+    if (activeTripOverride != null) {
+        com.reiux.lumen.ui.components.TripAlbumActiveBanner(
+            override = activeTripOverride,
+            onEdit = actions.onOpenTripAlbumConfig,
+            onEndEarly = actions.onClearTripAlbumOverride
+        )
+    }
+
+    YearInLumenBannerCard(
+        isMockMode = state.isMockMode,
+        onOpenYearInLumen = LocalBackupPolicyCallbacks.current.onOpenYearInLumen
+    )
+
+    if (includeBlockCard && state.accountBlock != null) {
+        com.reiux.lumen.ui.components.AccountBlockCard(
+            block = state.accountBlock,
+            onSignInAgain = onSignInAgain,
+            onRemoveAccount = onRemoveRestrictedAccount,
+            onClearBlock = actions.onClearBlock
+        )
+    }
+}
+
+@Composable
+private fun BackupTabletopLayout(
+    state: BackupUiState,
+    actions: BackupActions,
+    isTwoPane: Boolean,
+    flickerAlpha: Float,
+    leftScrollState: androidx.compose.foundation.ScrollState,
+    tabletopBottomScrollState: androidx.compose.foundation.ScrollState,
+    tabletopQueueListState: LazyListState,
+    selectedQueueStatusFilter: String?,
+    onSelectQueueStatusFilter: (String?) -> Unit,
+    dashboardHeader: @Composable () -> Unit,
+    heroCard: @Composable () -> Unit,
+) {
+    TabletopSplitLayout(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp)
+            .graphicsLayer { alpha = flickerAlpha },
+        topContent = {
+            if (isTwoPane) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .widthIn(max = 960.dp)
+                        .fillMaxSize()
+                        .padding(top = 6.dp, bottom = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(20.dp)
                 ) {
-                    Text(
-                        text = stringResource(R.string.backup_recent_activity, queue.size),
-                        style = MaterialTheme.typography.titleMediumEmphasized,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        val hasFailed = queue.any { it.status == UploadStatus.FAILED || it.status == UploadStatus.STOPPED }
-                        if (hasFailed) {
-                            val failedCount = queue.count { it.status == UploadStatus.FAILED || it.status == UploadStatus.STOPPED }
-                            ExpressiveTextButton(
-                                onClick = onRetryFailed,
-                                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-                            ) {
-                                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(stringResource(R.string.btn_retry_failed_count, failedCount), fontWeight = FontWeight.Bold)
-                            }
-                            Spacer(modifier = Modifier.width(4.dp))
-                        }
-
-                        if (queue.any { it.status == UploadStatus.COMPLETED || it.status == UploadStatus.SKIPPED || it.status == UploadStatus.FAILED || it.status == UploadStatus.STOPPED }) {
-                            ExpressiveTextButton(
-                                onClick = onClearCompleted,
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-                            ) {
-                                Text(stringResource(R.string.btn_clear))
-                            }
-                        }
-                    }
-                }
-            }
-
-            if (queue.isNotEmpty()) {
-                item {
-                    QueueFilterChips(
-                        queue = queue,
-                        selectedFilter = selectedQueueStatusFilter,
-                        onSelectFilter = { selectedQueueStatusFilter = it }
-                    )
-                }
-            }
-
-            if (queue.isEmpty() || (isMockMode && externalEmptyStateSubtitle != null)) {
-                item {
-                    Surface(
+                    Column(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 10.dp),
-                        shape = RoundedCornerShape(24.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(24.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Surface(
-                                modifier = Modifier.size(64.dp),
-                                shape = MaterialShapes.Clover8Leaf.toShape(),
-                                color = MaterialTheme.colorScheme.secondaryContainer
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.CloudDone,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                        modifier = Modifier.size(30.dp)
-                                    )
-                                }
-                            }
-                            Spacer(modifier = Modifier.height(14.dp))
-                            Text(
-                                text = stringResource(R.string.backup_queue_empty_title),
-                                style = MaterialTheme.typography.titleMediumEmphasized,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            val emptyStateSubtitle = remember(queue.size) {
-                                EasterEggsManager.getEmptyStateSubtitle(context)
-                            }
-                            val effectiveEmptySubtitle = if (isMockMode) {
-                                externalEmptyStateSubtitle ?: emptyStateSubtitle
-                            } else {
-                                emptyStateSubtitle
-                            }
-                            Text(
-                                text = effectiveEmptySubtitle,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
+                            .weight(0.95f)
+                            .fillMaxHeight()
+                            .verticalScroll(leftScrollState),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) { dashboardHeader() }
+
+                    Column(
+                        modifier = Modifier
+                            .weight(1.05f)
+                            .fillMaxHeight()
+                            .verticalScroll(tabletopBottomScrollState),
+                        verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically)
+                    ) { heroCard() }
                 }
             } else {
-                item {
-                    val motionScheme = MaterialTheme.motionScheme
-                    AnimatedContent(
-                        targetState = selectedQueueStatusFilter,
-                        transitionSpec = {
-                            (fadeIn(animationSpec = motionScheme.fastEffectsSpec()) +
-                             slideInVertically(animationSpec = motionScheme.fastSpatialSpec()) { height -> height / 6 })
-                                .togetherWith(
-                                    fadeOut(animationSpec = motionScheme.fastEffectsSpec()) +
-                                    slideOutVertically(animationSpec = motionScheme.fastSpatialSpec()) { height -> -height / 6 }
-                                )
-                        },
-                        label = "queueFilterAnimationPortrait"
-                    ) { activeFilter ->
-                        val currentFilteredQueue = remember(queue, activeFilter) {
-                            when (activeFilter) {
-                                "uploading" -> queue.filter {
-                                    it.status == UploadStatus.UPLOADING ||
-                                    it.status == UploadStatus.HASHING ||
-                                    it.status == UploadStatus.CHECKING ||
-                                    it.status == UploadStatus.COMMITTING
-                                }
-                                "failed" -> queue.filter { it.status == UploadStatus.FAILED || it.status == UploadStatus.STOPPED }
-                                "done" -> queue.filter { it.status == UploadStatus.COMPLETED || it.status == UploadStatus.SKIPPED }
-                                else -> queue
-                            }
-                        }
-
-                        if (currentFilteredQueue.isEmpty()) {
-                            Surface(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = 10.dp),
-                                shape = RoundedCornerShape(20.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerLow
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(20.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally
-                                ) {
-                                    Text(
-                                        text = stringResource(R.string.filter_no_items_match),
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                        } else {
-                            val displayQueue = remember(currentFilteredQueue) {
-                                currentFilteredQueue.takeLast(25).reversed()
-                            }
-                            Column(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalArrangement = Arrangement.spacedBy(3.dp)
-                            ) {
-                                displayQueue.forEachIndexed { index, item ->
-                                    androidx.compose.runtime.key(item.id) {
-                                        UploadItemRow(
-                                            item = item,
-                                            position = groupPositionOf(index, displayQueue.size),
-                                            accounts = accounts,
-                                            showAccountBadge = accounts.size > 1,
-                                            onRetry = { onRetryItem(item.id) }
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .widthIn(max = 680.dp)
+                        .fillMaxSize()
+                        .verticalScroll(leftScrollState)
+                        .padding(top = 6.dp, bottom = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    dashboardHeader()
+                    heroCard()
                 }
             }
+        },
+        bottomContent = {
+            RecentActivityPane(
+                state = state,
+                actions = actions,
+                selectedQueueStatusFilter = selectedQueueStatusFilter,
+                onSelectQueueStatusFilter = onSelectQueueStatusFilter,
+                listState = tabletopQueueListState,
+                isEmbeddedInScroll = false,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .widthIn(max = if (isTwoPane) 960.dp else 680.dp)
+                    .fillMaxSize()
+                    .padding(top = 4.dp)
+            )
+        }
+    )
+}
 
-            item {
-                Spacer(modifier = Modifier.height(if (isMockMode) 88.dp else 16.dp))
+@Composable
+private fun BackupTwoPaneLayout(
+    state: BackupUiState,
+    actions: BackupActions,
+    isTallViewport: Boolean,
+    flickerAlpha: Float,
+    leftScrollState: androidx.compose.foundation.ScrollState,
+    twoPaneQueueListState: LazyListState,
+    selectedQueueStatusFilter: String?,
+    onSelectQueueStatusFilter: (String?) -> Unit,
+    dashboardHeader: @Composable () -> Unit,
+    heroCard: @Composable () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxSize()
+            .wrapContentWidth(Alignment.CenterHorizontally)
+            .widthIn(max = 1080.dp)
+            .padding(horizontal = 16.dp)
+            .graphicsLayer { alpha = flickerAlpha },
+        horizontalArrangement = Arrangement.spacedBy(if (isTallViewport) 28.dp else 16.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .weight(if (isTallViewport) 1f else 0.48f)
+                .fillMaxHeight()
+                .padding(top = 8.dp)
+                .verticalScroll(leftScrollState),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            dashboardHeader()
+            heroCard()
+            Spacer(modifier = Modifier.height(16.dp))
+        }
+
+        RecentActivityPane(
+            state = state,
+            actions = actions,
+            selectedQueueStatusFilter = selectedQueueStatusFilter,
+            onSelectQueueStatusFilter = onSelectQueueStatusFilter,
+            listState = twoPaneQueueListState,
+            modifier = Modifier
+                .weight(if (isTallViewport) 1f else 0.52f)
+                .fillMaxHeight()
+                .padding(top = 8.dp)
+        )
+    }
+}
+
+@Composable
+private fun BackupPortraitLayout(
+    state: BackupUiState,
+    actions: BackupActions,
+    flickerAlpha: Float,
+    portraitListState: LazyListState,
+    selectedQueueStatusFilter: String?,
+    onSelectQueueStatusFilter: (String?) -> Unit,
+    dashboardHeader: @Composable () -> Unit,
+    heroCard: @Composable () -> Unit,
+) {
+    LazyColumn(
+        state = portraitListState,
+        modifier = Modifier
+            .fillMaxSize()
+            .wrapContentWidth(Alignment.CenterHorizontally)
+            .widthIn(max = 680.dp)
+            .padding(horizontal = 16.dp)
+            .graphicsLayer { alpha = flickerAlpha },
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        item {
+            Spacer(modifier = Modifier.height(10.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                dashboardHeader()
             }
         }
+        item { heroCard() }
+        item {
+            RecentActivityPane(
+                state = state,
+                actions = actions,
+                selectedQueueStatusFilter = selectedQueueStatusFilter,
+                onSelectQueueStatusFilter = onSelectQueueStatusFilter,
+                listState = portraitListState,
+                isEmbeddedInScroll = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+        item {
+            Spacer(modifier = Modifier.height(if (state.isMockMode) 88.dp else 16.dp))
         }
     }
 }
 
 @Composable
 private fun RecentActivityPane(
-    queue: List<UploadItem>,
-    accounts: List<GoogleAccount>,
+    state: BackupUiState,
+    actions: BackupActions,
     selectedQueueStatusFilter: String?,
     onSelectQueueStatusFilter: (String?) -> Unit,
-    onRetryFailed: () -> Unit,
-    onClearCompleted: () -> Unit,
-    onRetryItem: (String) -> Unit,
     listState: LazyListState,
-    isMockMode: Boolean,
-    externalEmptyStateSubtitle: String?,
     modifier: Modifier = Modifier,
     isEmbeddedInScroll: Boolean = false
 ) {
     val context = LocalContext.current
+    val queue = state.queue
+    val accounts = state.accounts
+    val isMockMode = state.isMockMode
+    val externalEmptyStateSubtitle = state.externalEmptyStateSubtitle
+    val onRetryFailed = actions.onRetryFailed
+    val onClearCompleted = actions.onClearCompleted
+    val onRetryItem = actions.onRetryItem
+    val showAccountBadge = accounts.size > 1
+    val accountsByLowerEmail = remember(accounts) {
+        accounts.associateBy { it.email.lowercase() }
+    }
     Column(modifier = modifier) {
         Row(
             modifier = Modifier
@@ -1132,7 +839,7 @@ private fun RecentActivityPane(
         if (queue.isNotEmpty()) {
             Spacer(modifier = Modifier.height(4.dp))
             QueueFilterChips(
-                queue = queue,
+                state = state,
                 selectedFilter = selectedQueueStatusFilter,
                 onSelectFilter = onSelectQueueStatusFilter
             )
@@ -1214,17 +921,7 @@ private fun RecentActivityPane(
                 label = "queueFilterAnimation"
             ) { activeFilter ->
                 val currentFilteredQueue = remember(queue, activeFilter) {
-                    when (activeFilter) {
-                        "uploading" -> queue.filter {
-                            it.status == UploadStatus.UPLOADING ||
-                            it.status == UploadStatus.HASHING ||
-                            it.status == UploadStatus.CHECKING ||
-                            it.status == UploadStatus.COMMITTING
-                        }
-                        "failed" -> queue.filter { it.status == UploadStatus.FAILED || it.status == UploadStatus.STOPPED }
-                        "done" -> queue.filter { it.status == UploadStatus.COMPLETED || it.status == UploadStatus.SKIPPED }
-                        else -> queue
-                    }
+                    filterBackupQueue(queue, activeFilter)
                 }
 
                 if (currentFilteredQueue.isEmpty()) {
@@ -1260,8 +957,7 @@ private fun RecentActivityPane(
                                 UploadItemRow(
                                     item = item,
                                     position = groupPositionOf(index, displayQueue.size),
-                                    accounts = accounts,
-                                    showAccountBadge = accounts.size > 1,
+                                    accountBadgeText = resolveUploadAccountBadge(item.accountEmail, accountsByLowerEmail, showAccountBadge),
                                     onRetry = { onRetryItem(item.id) }
                                 )
                             }
@@ -1278,13 +974,14 @@ private fun RecentActivityPane(
                         verticalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
                         itemsIndexed(displayQueue, key = { _, item -> item.id }) { index, item ->
-                            UploadItemRow(
-                                item = item,
-                                position = groupPositionOf(index, displayQueue.size),
-                                accounts = accounts,
-                                showAccountBadge = accounts.size > 1,
-                                onRetry = { onRetryItem(item.id) }
-                            )
+                            Box(modifier = Modifier.animateItem()) {
+                                UploadItemRow(
+                                    item = item,
+                                    position = groupPositionOf(index, displayQueue.size),
+                                    accountBadgeText = resolveUploadAccountBadge(item.accountEmail, accountsByLowerEmail, showAccountBadge),
+                                    onRetry = { onRetryItem(item.id) }
+                                )
+                            }
                         }
                         item {
                             Spacer(modifier = Modifier.height(if (isMockMode) 88.dp else 16.dp))
@@ -1300,168 +997,144 @@ private var hasPlayedBootAnimation = false
 
 @Composable
 private fun BackupTopHeader(
-    storageSaverQuality: Boolean,
-    useQuota: Boolean,
-    unlockedPrismTheme: Boolean = false,
-    activeSeason: Season = Season.NONE,
-    onUnlockPrismTheme: () -> Unit = {}
+    state: BackupUiState,
+    activeSeason: Season,
+    actions: BackupActions
 ) {
-    val context = LocalContext.current
-    val haptic = LocalHapticFeedback.current
-    val coroutineScope = rememberCoroutineScope()
-    val motionScheme = MaterialTheme.motionScheme
-    var showBurst by remember { mutableStateOf(false) }
-
-    var tapSpinAngle by remember { mutableFloatStateOf(0f) }
-    val animatedTapSpin by animateFloatAsState(
-        targetValue = tapSpinAngle,
-        animationSpec = motionScheme.defaultSpatialSpec(),
-        label = "iconTapSpin"
-    )
-    val wordmarkStretchX = remember { Animatable(1.0f) }
-
-    LaunchedEffect(Unit) {
-        if (!hasPlayedBootAnimation) {
-            hasPlayedBootAnimation = true
-            delay(250L) // Animate once on initial app boot
-            tapSpinAngle += 360f // Spin the logo 360 on boot
-            wordmarkStretchX.animateTo(1.35f, motionScheme.fastSpatialSpec())
-            wordmarkStretchX.animateTo(1.0f, motionScheme.defaultSpatialSpec())
-        }
-    }
-
-    val onBrandTap: () -> Unit = {
-        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-        tapSpinAngle += 360f
-        coroutineScope.launch {
-            wordmarkStretchX.animateTo(1.35f, motionScheme.fastSpatialSpec())
-            wordmarkStretchX.animateTo(1.0f, motionScheme.defaultSpatialSpec())
-        }
-    }
-
-    val prismSpinAngle = if (unlockedPrismTheme) {
-        val infiniteTransition = rememberInfiniteTransition(label = "prismSpin")
-        val angle by infiniteTransition.animateFloat(
-            initialValue = 0f,
-            targetValue = 360f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(3600, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart
-            ),
-            label = "prismSpinAngle"
-        )
-        angle
-    } else {
-        0f
-    }
-
-    if (showBurst) {
-        PlayfulParticleBurstOverlay(
-            onFinished = { showBurst = false }
-        )
-    }
-
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
+        LumenBrandMark(
+            activeSeason = activeSeason,
             modifier = Modifier
                 .weight(1f, fill = false)
                 .padding(end = 8.dp)
-                .pointerInput(Unit) {
-                    detectTapGestures(
-                        onLongPress = {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            onUnlockPrismTheme()
-                            showBurst = true
-                            Toast.makeText(context, context.getString(R.string.toast_unlocked_prism), Toast.LENGTH_SHORT).show()
-                        },
-                        onTap = {
-                            onBrandTap()
-                        }
-                    )
-                }
-        ) {
-            DynamicLumenIcon(
-                size = 38.dp,
-                rotationAngle = animatedTapSpin + (if (unlockedPrismTheme) prismSpinAngle else 0f),
-                activeSeason = activeSeason
-            )
-            Spacer(modifier = Modifier.width(10.dp))
-            Text(
-                text = "Lumen",
-                style = MaterialTheme.typography.titleLargeEmphasized,
-                color = MaterialTheme.colorScheme.primary,
-                maxLines = 1,
-                modifier = Modifier.graphicsLayer {
-                    scaleX = wordmarkStretchX.value
-                    transformOrigin = TransformOrigin(0f, 0.5f)
-                }
-            )
-        }
+        )
+        QualitySpecTag(
+            storageSaverQuality = state.storageSaverQuality,
+            useQuota = state.useQuota,
+            onClick = actions.onOpenQualitySettings
+        )
+    }
+}
 
-        val (statusLabel, statusColor, statusContainer) = when {
-            useQuota -> Triple(
-                stringResource(R.string.status_counts_to_quota),
-                MaterialTheme.colorScheme.error,
-                MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.4f)
-            )
-            storageSaverQuality -> Triple(
-                stringResource(R.string.status_storage_saver),
-                MaterialTheme.colorScheme.tertiary,
-                MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.5f)
-            )
-            else -> Triple(
-                stringResource(R.string.status_unlimited_original),
-                MaterialTheme.colorScheme.primary,
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
-            )
-        }
-
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = statusContainer
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(8.dp)
-                            .clip(CircleShape)
-                            .background(statusColor)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = statusLabel,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = statusColor,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+@Composable
+private fun LumenBrandMark(
+    activeSeason: Season,
+    modifier: Modifier = Modifier
+) {
+    val haptic = LocalHapticFeedback.current
+    val coroutineScope = rememberCoroutineScope()
+    val reducedMotion = com.reiux.lumen.ui.components.rememberReducedMotion()
+    val motionScheme = MaterialTheme.motionScheme
+    var tapSpinAngle by remember { mutableFloatStateOf(0f) }
+    val animatedTapSpin by animateFloatAsState(tapSpinAngle, motionScheme.defaultSpatialSpec(), label = "iconTapSpin")
+    val wordmarkStretchX = remember { Animatable(1.0f) }
+    val playStretch: () -> Unit = {
+        if (!reducedMotion) {
+            tapSpinAngle += 360f
+            coroutineScope.launch {
+                wordmarkStretchX.animateTo(1.35f, motionScheme.fastSpatialSpec())
+                wordmarkStretchX.animateTo(1.0f, motionScheme.defaultSpatialSpec())
             }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        if (!hasPlayedBootAnimation) {
+            hasPlayedBootAnimation = true
+            if (!reducedMotion) { delay(250L); playStretch() }
+        }
+    }
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier.pointerInput(Unit) {
+            detectTapGestures(
+                onTap = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    playStretch()
+                }
+            )
+        }
+    ) {
+        DynamicLumenIcon(size = 38.dp, rotationAngle = animatedTapSpin, activeSeason = activeSeason)
+        Spacer(modifier = Modifier.width(10.dp))
+        Text(
+            text = com.reiux.lumen.ui.components.rememberLumenWordmarkText(),
+            style = MaterialTheme.typography.titleLargeEmphasized,
+            color = MaterialTheme.colorScheme.primary,
+            maxLines = 1,
+            modifier = Modifier.graphicsLayer { scaleX = wordmarkStretchX.value; transformOrigin = TransformOrigin(0f, 0.5f) }
+        )
+    }
+}
+
+@Composable
+private fun QualitySpecTag(
+    storageSaverQuality: Boolean,
+    useQuota: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val (label, icon) = when {
+        useQuota -> stringResource(R.string.status_counts_to_quota) to Icons.Rounded.CloudQueue
+        storageSaverQuality -> stringResource(R.string.status_storage_saver) to Icons.Rounded.DataSaverOn
+        else -> stringResource(R.string.status_unlimited_original) to Icons.Rounded.PhotoCamera
+    }
+    val (containerColor, contentColor) = when {
+        useQuota -> MaterialTheme.colorScheme.errorContainer to MaterialTheme.colorScheme.onErrorContainer
+        storageSaverQuality -> MaterialTheme.colorScheme.tertiaryContainer to MaterialTheme.colorScheme.onTertiaryContainer
+        else -> MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer
+    }
+    val hapticClick = com.reiux.lumen.ui.components.rememberHapticClick(
+        HapticFeedbackType.TextHandleMove,
+        onClick
+    )
+
+    Surface(
+        onClick = hapticClick,
+        modifier = modifier,
+        shape = CircleShape,
+        color = containerColor
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = contentColor,
+                modifier = Modifier.size(16.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = contentColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
 
 @Composable
 private fun AccountStatusCard(
-    selectedAccount: GoogleAccount?,
-    accounts: List<GoogleAccount> = emptyList(),
-    shouldShowSwipeNudge: Boolean = false,
-    nudgeReplayNonce: Int = 0,
+    state: BackupUiState,
     onSwipeNudgeShown: () -> Unit = {},
     onSelectAccount: (GoogleAccount) -> Unit = {},
     onNavigateToAccounts: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val selectedAccount = state.selectedAccount
+    val accounts = state.accounts
+    val shouldShowSwipeNudge = state.shouldShowAccountSwipeNudge
+    val nudgeReplayNonce = state.accountSwipeNudgeNonce
     val context = LocalContext.current
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
@@ -1562,6 +1235,9 @@ private fun AccountStatusCard(
             .graphicsLayer {
                 translationX = animatedOffsetX + nudgeOffsetX.value
             }
+            .prismLuxuryBorder(cardShape)
+            .matrixTerminalBorder(cardShape)
+            .seasonalAccentBorder(cardShape)
             .clip(cardShape)
             .clickable(
                 interactionSource = interactionSource,
@@ -1681,34 +1357,37 @@ private fun AccountStatusCard(
 
 @Composable
 private fun HeroBackupCard(
-    isUploading: Boolean,
-    isPaused: Boolean = false,
-    uploadSpeed: String?,
-    currentUploadingItem: UploadItem?,
-    queue: List<UploadItem>,
-    completedCount: Int,
-    skippedCount: Int = 0,
-    conditionNotice: String?,
-    hasMissingAlbum: Boolean = false,
-    missingAlbum: com.reiux.lumen.data.network.GoogleAlbum? = null,
-    isOffline: Boolean = false,
-    onOpenAlbums: () -> Unit = {},
-    scanState: ScanState = ScanState.Idle,
-    accountBlock: AccountBlock? = null,
-    showMockCompletionCelebration: Boolean = false,
-    mockForcedPunTitle: String? = null,
-    selectedAccount: GoogleAccount?,
-    onStartBackup: () -> Unit,
-    onPauseBackup: () -> Unit = {},
-    onResumeBackup: () -> Unit = {},
-    onCancelBackup: () -> Unit,
-    onCancelScan: () -> Unit = {},
-    onSignInAgain: () -> Unit = {},
-    onRemoveRestrictedAccount: () -> Unit = {},
-    onClearBlock: () -> Unit = {},
+    state: BackupUiState,
+    actions: BackupActions,
+    inlineAccountBlock: AccountBlock?,
+    onSignInAgain: () -> Unit,
+    onRemoveRestrictedAccount: () -> Unit,
     onPickPhotos: () -> Unit,
-    onPickFiles: () -> Unit = {}
+    onPickFiles: () -> Unit,
 ) {
+    val isUploading = state.isUploading
+    val isPaused = state.isPaused
+    val uploadSpeed = state.uploadSpeed
+    val currentUploadingItem = state.currentUploadingItem
+    val queue = state.queue
+    val completedCount = state.completedCount
+    val skippedCount = state.skippedCount
+    val conditionNotice = state.conditionNotice
+    val hasMissingAlbum = state.hasMissingAlbum
+    val missingAlbum = state.missingAlbum
+    val isOffline = state.actualIsOffline
+    val scanState = state.scanState
+    val accountBlock = inlineAccountBlock
+    val showMockCompletionCelebration = state.showMockCompletionCelebration
+    val mockForcedPunTitle = state.effectiveForcedPunTitle
+    val selectedAccount = state.selectedAccount
+    val onOpenAlbums = actions.onOpenAlbumManager
+    val onStartBackup = actions.onStartBackup
+    val onPauseBackup = actions.onPauseBackup
+    val onResumeBackup = actions.onResumeBackup
+    val onCancelBackup = actions.onCancelBackup
+    val onCancelScan = actions.onCancelScan
+    val onClearBlock = actions.onClearBlock
     val context = LocalContext.current
     if (accountBlock != null) {
         com.reiux.lumen.ui.components.AccountBlockCard(
@@ -1722,7 +1401,10 @@ private fun HeroBackupCard(
 
     if (scanState is ScanState.Scanning) {
         Card(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .prismLuxuryBorder(RoundedCornerShape(28.dp), animated = isUploading)
+                .seasonalAccentBorder(RoundedCornerShape(28.dp), emphasized = isUploading),
             shape = RoundedCornerShape(28.dp),
             colors = CardDefaults.cardColors(
                 containerColor = MaterialTheme.colorScheme.primaryContainer
@@ -1795,24 +1477,28 @@ private fun HeroBackupCard(
     }
 
     Card(
-        modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(28.dp),
-            colors = CardDefaults.cardColors(
-                containerColor = when {
-                    isOffline -> MaterialTheme.colorScheme.tertiaryContainer
-                    hasMissingAlbum -> MaterialTheme.colorScheme.errorContainer
-                    isPaused -> MaterialTheme.colorScheme.secondaryContainer
-                    conditionNotice != null -> MaterialTheme.colorScheme.tertiaryContainer
-                    isUploading -> MaterialTheme.colorScheme.primaryContainer
-                    else -> MaterialTheme.colorScheme.surfaceContainer
-                }
-            )
+        modifier = Modifier
+            .fillMaxWidth()
+            .prismLuxuryBorder(RoundedCornerShape(28.dp), animated = isUploading)
+            .matrixTerminalBorder(RoundedCornerShape(28.dp), emphasized = isUploading)
+            .seasonalAccentBorder(RoundedCornerShape(28.dp), emphasized = isUploading),
+        shape = RoundedCornerShape(28.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = when {
+                isOffline -> MaterialTheme.colorScheme.tertiaryContainer
+                hasMissingAlbum -> MaterialTheme.colorScheme.errorContainer
+                isPaused -> MaterialTheme.colorScheme.secondaryContainer
+                conditionNotice != null -> MaterialTheme.colorScheme.tertiaryContainer
+                isUploading -> MaterialTheme.colorScheme.primaryContainer
+                else -> MaterialTheme.colorScheme.surfaceContainer
+            }
+        )
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(22.dp)
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(22.dp)
-            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -1922,14 +1608,14 @@ private fun HeroBackupCard(
                 ) {
                     Text(
                         text = "${formatBytes(currentUploadingItem.bytesUploaded)} / ${formatBytes(currentUploadingItem.fileSize)}",
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                         color = contentColor.copy(alpha = 0.85f)
                     )
 
                     if (isPaused) {
                         Text(
                             text = stringResource(R.string.backup_paused_subtitle, remainingCount),
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                             fontWeight = FontWeight.SemiBold,
                             color = contentColor.copy(alpha = 0.85f)
                         )
@@ -1947,7 +1633,7 @@ private fun HeroBackupCard(
                         ) {
                             Text(
                                 text = speedLabel,
-                                style = MaterialTheme.typography.labelSmall,
+                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                                 fontWeight = FontWeight.Bold,
                                 color = contentColor,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
@@ -1977,246 +1663,152 @@ private fun HeroBackupCard(
 
             Spacer(modifier = Modifier.height(18.dp))
 
-            if (hasMissingAlbum) {
-                // Missing album state: single Open Album Manager button replacing the 3 action buttons
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+            HeroBackupActionButtons(
+                state = state,
+                actions = actions,
+                onPickPhotos = onPickPhotos,
+                onPickFiles = onPickFiles
+            )
+        }
+    }
+}
+
+@Composable
+private fun HeroBackupActionButtons(
+    state: BackupUiState,
+    actions: BackupActions,
+    onPickPhotos: () -> Unit,
+    onPickFiles: () -> Unit,
+) {
+    val buttonsEnabled = state.heroButtonsEnabled
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        when {
+            state.hasMissingAlbum -> {
+                ExpressiveButton(
+                    onClick = actions.onOpenAlbumManager,
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    ExpressiveButton(
-                        onClick = onOpenAlbums,
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Icon(Icons.Rounded.FolderCopy, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(stringResource(R.string.btn_open_album_manager))
-                    }
-                }
-            } else if (isPaused) {
-                // Paused state: Prominent primary Resume + side-by-side Cancel + paired Pick Photos & Choose from Files
-                val buttonsEnabled = selectedAccount != null && !isOffline
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        ExpressiveButton(
-                            onClick = onResumeBackup,
-                            enabled = buttonsEnabled,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = stringResource(R.string.btn_resume_backup),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-
-                        ExpressiveTonalButton(
-                            onClick = onCancelBackup,
-                            colors = ButtonDefaults.filledTonalButtonColors(
-                                containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.75f),
-                                contentColor = MaterialTheme.colorScheme.onErrorContainer
-                            ),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = stringResource(R.string.btn_cancel_backup),
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        FilledTonalButton(
-                            onClick = onPickPhotos,
-                            shapes = ButtonDefaults.shapes(),
-                            enabled = buttonsEnabled,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = stringResource(R.string.pick_photos_button),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        FilledTonalButton(
-                            onClick = onPickFiles,
-                            shapes = ButtonDefaults.shapes(),
-                            enabled = buttonsEnabled,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Rounded.FolderCopy, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = stringResource(R.string.pick_files_button),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-            } else if (isUploading || conditionNotice != null) {
-                // When actively uploading or waiting on a condition, provide Pause and Cancel Backup actions
-                val buttonsEnabled = selectedAccount != null && !isOffline
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        ExpressiveTonalButton(
-                            onClick = onPauseBackup,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Rounded.Pause, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = stringResource(R.string.btn_pause_backup),
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-
-                        ExpressiveTonalButton(
-                            onClick = onCancelBackup,
-                            colors = ButtonDefaults.filledTonalButtonColors(
-                                containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.75f),
-                                contentColor = MaterialTheme.colorScheme.onErrorContainer
-                            ),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = stringResource(R.string.btn_cancel_backup),
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        FilledTonalButton(
-                            onClick = onPickPhotos,
-                            shapes = ButtonDefaults.shapes(),
-                            enabled = buttonsEnabled,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = stringResource(R.string.pick_photos_button),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-
-                        FilledTonalButton(
-                            onClick = onPickFiles,
-                            shapes = ButtonDefaults.shapes(),
-                            enabled = buttonsEnabled,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Rounded.FolderCopy, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = stringResource(R.string.pick_files_button),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-            } else {
-                // Idle state: Prominent primary Sync Folders + paired secondary Pick Photos & Choose from Files
-                val buttonsEnabled = selectedAccount != null && !isOffline
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    ExpressiveButton(
-                        onClick = onStartBackup,
-                        enabled = buttonsEnabled,
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(stringResource(R.string.btn_sync_folders))
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        FilledTonalButton(
-                            onClick = onPickPhotos,
-                            shapes = ButtonDefaults.shapes(),
-                            enabled = buttonsEnabled,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = stringResource(R.string.pick_photos_button),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        FilledTonalButton(
-                            onClick = onPickFiles,
-                            shapes = ButtonDefaults.shapes(),
-                            enabled = buttonsEnabled,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Rounded.FolderCopy, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = stringResource(R.string.pick_files_button),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
+                    Icon(Icons.Rounded.FolderCopy, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(stringResource(R.string.btn_open_album_manager))
                 }
             }
+            state.isPaused -> {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    ExpressiveButton(
+                        onClick = actions.onResumeBackup,
+                        enabled = buttonsEnabled,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(stringResource(R.string.btn_resume_backup), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    ExpressiveTonalButton(
+                        onClick = actions.onCancelBackup,
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.75f),
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer
+                        ),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(stringResource(R.string.btn_cancel_backup), fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                ManualPickerButtonsRow(enabled = buttonsEnabled, onPickPhotos = onPickPhotos, onPickFiles = onPickFiles)
+            }
+            state.isUploading || state.conditionNotice != null -> {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    ExpressiveTonalButton(
+                        onClick = actions.onPauseBackup,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Rounded.Pause, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(stringResource(R.string.btn_pause_backup), fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    ExpressiveTonalButton(
+                        onClick = actions.onCancelBackup,
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.75f),
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer
+                        ),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(stringResource(R.string.btn_cancel_backup), fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                ManualPickerButtonsRow(enabled = buttonsEnabled, onPickPhotos = onPickPhotos, onPickFiles = onPickFiles)
+            }
+            else -> {
+                ExpressiveButton(
+                    onClick = actions.onStartBackup,
+                    enabled = buttonsEnabled,
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(stringResource(R.string.btn_sync_folders))
+                }
+                ManualPickerButtonsRow(enabled = buttonsEnabled, onPickPhotos = onPickPhotos, onPickFiles = onPickFiles)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ManualPickerButtonsRow(
+    enabled: Boolean,
+    onPickPhotos: () -> Unit,
+    onPickFiles: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        FilledTonalButton(
+            onClick = onPickPhotos,
+            shapes = ButtonDefaults.shapes(),
+            enabled = enabled,
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+            modifier = Modifier.weight(1f)
+        ) {
+            Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(stringResource(R.string.pick_photos_button), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        FilledTonalButton(
+            onClick = onPickFiles,
+            shapes = ButtonDefaults.shapes(),
+            enabled = enabled,
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+            modifier = Modifier.weight(1f)
+        ) {
+            Icon(Icons.Rounded.FolderCopy, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(stringResource(R.string.pick_files_button), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -2225,8 +1817,7 @@ private fun HeroBackupCard(
 fun UploadItemRow(
     item: UploadItem,
     position: GroupPosition = GroupPosition.Single,
-    accounts: List<GoogleAccount> = emptyList(),
-    showAccountBadge: Boolean = false,
+    accountBadgeText: String? = null,
     onRetry: (() -> Unit)? = null
 ) {
     val canRetry = onRetry != null && (item.status == UploadStatus.FAILED || item.status == UploadStatus.STOPPED)
@@ -2299,11 +1890,8 @@ fun UploadItemRow(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
                     )
-                    if (showAccountBadge && !item.accountEmail.isNullOrBlank()) {
-                        val acc = accounts.find { it.email.equals(item.accountEmail, ignoreCase = true) }
-                        val badgeText = acc?.displayName?.takeIf { it.isNotBlank() && it != "null" }
-                            ?: item.accountEmail.substringBefore("@")
-
+                    if (!accountBadgeText.isNullOrBlank()) {
+                        val badgeText = accountBadgeText
                         Spacer(modifier = Modifier.width(6.dp))
                         Surface(
                             shape = RoundedCornerShape(6.dp),
@@ -2418,10 +2006,11 @@ fun parseSpeedToBytesPerSecond(speedStr: String): Long? {
 
 @Composable
 private fun QueueFilterChips(
-    queue: List<UploadItem>,
+    state: BackupUiState,
     selectedFilter: String?,
     onSelectFilter: (String?) -> Unit
 ) {
+    val queue = state.queue
     if (queue.isEmpty()) return
 
     val uploadingCount = queue.count {

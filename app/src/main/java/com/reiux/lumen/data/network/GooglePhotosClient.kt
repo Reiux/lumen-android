@@ -653,7 +653,9 @@ class GooglePhotosClient(
         } catch (_: Exception) {}
 
         LumenLogger.e(TAG, opId = opId) { "commitUpload response did not contain a valid mediaKey (respSize=${respBytes.size}B)" }
-        throw IOException("CommitUpload failed: response missing mediaKey")
+        throw com.reiux.lumen.util.MediaRejectedException(
+            "Unsupported or corrupted media file (rejected by Google Photos)"
+        )
     }
 
     suspend fun createAlbum(
@@ -865,13 +867,11 @@ class GooglePhotosClient(
 
             val keyRegex = Regex("AF1Qip[A-Za-z0-9_-]+")
 
-            // 1. Direct raw media key check
             if (trimmed.startsWith("AF1Qip") || keyRegex.matches(trimmed)) {
                 val match = keyRegex.find(trimmed)
                 if (match != null) return match.value
             }
 
-            // 2. Extracted from a URL
             if (trimmed.startsWith("http://") || trimmed.startsWith("https://") || trimmed.contains("photos.google.com") || trimmed.contains("goo.gl")) {
                 val match = keyRegex.find(trimmed)
                 if (match != null) {

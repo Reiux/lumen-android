@@ -44,9 +44,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/**
- * Returns true when system animator duration scale is set to 0 (reduced motion enabled).
- */
+/** True when system ANIMATOR_DURATION_SCALE == 0. */
 @Composable
 fun rememberReducedMotion(): Boolean {
     val context = LocalContext.current
@@ -104,10 +102,7 @@ fun rememberExpressivePressed(
     return pressedState
 }
 
-/**
- * Material 3 Expressive button with spring shape morphing:
- * Pill (28dp) at rest -> Squarer squircle (12dp) on press with recoil.
- */
+/** Button with spring corner morph (28dp -> 12dp) and 0.97x press recoil. */
 @Composable
 fun ExpressiveButton(
     onClick: () -> Unit,
@@ -258,10 +253,7 @@ fun ExpressiveIconButton(
     }
 }
 
-/**
- * Material 3 Expressive extended floating action button with spring shape morphing,
- * scale recoil, latched press timing, and tactile haptic feedback.
- */
+/** Extended FAB with spring shape morph, press latch, and haptics. */
 @Composable
 fun ExpressiveExtendedFloatingActionButton(
     onClick: () -> Unit,

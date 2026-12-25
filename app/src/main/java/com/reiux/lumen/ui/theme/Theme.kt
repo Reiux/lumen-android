@@ -44,8 +44,13 @@ fun LumenTheme(
         SystemFontProvider.getGoogleSansRoundedFamily() ?: dynamicFont
     }
 
-    val typography = remember(dynamicFont, titleFont) {
-        createLumenTypography(bodyFontFamily = dynamicFont, titleFontFamily = titleFont)
+    val isMatrixTheme = colorPreset.equals("Matrix", ignoreCase = true)
+    val typography = remember(dynamicFont, titleFont, isMatrixTheme) {
+        if (isMatrixTheme) {
+            createMatrixTypography(bodyFontFamily = dynamicFont)
+        } else {
+            createLumenTypography(bodyFontFamily = dynamicFont, titleFontFamily = titleFont)
+        }
     }
 
     val view = LocalView.current

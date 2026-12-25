@@ -13,10 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.unit.dp
 
-/**
- * Material 3 Expressive FilterChip that morphs its corner radius between rounded-square (8dp)
- * when unselected and full pill (20dp) when selected, with tactile haptic feedback.
- */
+/** FilterChip morphing corner radius 8dp <-> 20dp with haptics. */
 @Composable
 fun ExpressiveFilterChip(
     selected: Boolean,

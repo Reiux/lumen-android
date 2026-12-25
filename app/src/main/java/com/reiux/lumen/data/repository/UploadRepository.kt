@@ -1,7 +1,6 @@
 package com.reiux.lumen.data.repository
 
 import android.content.Context
-import android.util.Log
 import com.reiux.lumen.R
 import com.reiux.lumen.data.model.AccountBlock
 import com.reiux.lumen.data.model.AlbumTargetMode
@@ -12,15 +11,21 @@ import com.reiux.lumen.data.model.UploadItem
 import com.reiux.lumen.data.model.UploadStatus
 import com.reiux.lumen.data.network.GoogleAuthClient
 import com.reiux.lumen.data.network.GooglePhotosClient
+import com.reiux.lumen.util.AuthFailureException
+import com.reiux.lumen.util.BackupPolicyEvaluator
 import com.reiux.lumen.util.DeviceConditions
+import com.reiux.lumen.util.EasterEggsManager
 import com.reiux.lumen.util.FileHasher
+import com.reiux.lumen.util.FolderFilterMatcher
+import com.reiux.lumen.util.FolderWatcherManager
 import com.reiux.lumen.util.LogLevel
 import com.reiux.lumen.util.LumenLogger
 import com.reiux.lumen.util.MediaFileReader
 import com.reiux.lumen.util.ScannedFile
+import com.reiux.lumen.util.Sha1Result
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -40,12 +45,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.File
-import java.io.IOException
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicLong
 
 sealed class AlbumSyncState {
     object Idle : AlbumSyncState()
@@ -64,54 +67,51 @@ sealed class AlbumSyncState {
 }
 
 class UploadSpeedTracker {
-    private val lock = Any()
+    private var bytesAccumulated = 0L
     private var lastCalculationTime = System.currentTimeMillis()
-    private val bytesAccumulator = AtomicLong(0L)
     private var smoothedSpeedBps = 0.0
+    private val lock = Any()
 
     fun addBytes(bytes: Long) {
-        if (bytes > 0) {
-            bytesAccumulator.addAndGet(bytes)
+        synchronized(lock) {
+            bytesAccumulated += bytes
         }
     }
 
     fun tick(): String? = synchronized(lock) {
         val now = System.currentTimeMillis()
         val elapsedMs = now - lastCalculationTime
-        if (elapsedMs < 300) {
-            return@synchronized if (smoothedSpeedBps > 100) formatSpeed(smoothedSpeedBps) else null
-        }
+        if (elapsedMs < 200L) return@synchronized formatSpeed(smoothedSpeedBps)
 
-        val bytes = bytesAccumulator.getAndSet(0L)
+        val currentBps = (bytesAccumulated.toDouble() * 1000.0) / elapsedMs.toDouble()
+        bytesAccumulated = 0L
         lastCalculationTime = now
 
-        val instantaneousBps = (bytes.toDouble() * 1000.0) / elapsedMs.toDouble()
         smoothedSpeedBps = if (smoothedSpeedBps == 0.0) {
-            instantaneousBps
+            currentBps
         } else {
-            (0.35 * instantaneousBps) + (0.65 * smoothedSpeedBps)
+            (0.35 * currentBps) + (0.65 * smoothedSpeedBps)
         }
 
-        if (smoothedSpeedBps > 100) formatSpeed(smoothedSpeedBps) else null
+        if (smoothedSpeedBps < 1024.0) return@synchronized null
+        return@synchronized formatSpeed(smoothedSpeedBps)
     }
 
     fun reset() = synchronized(lock) {
-        bytesAccumulator.set(0L)
+        bytesAccumulated = 0L
         smoothedSpeedBps = 0.0
         lastCalculationTime = System.currentTimeMillis()
     }
 
     private fun formatSpeed(bytesPerSec: Double): String {
+        val kb = bytesPerSec / 1024.0
+        val mb = kb / 1024.0
+        val gb = mb / 1024.0
         return when {
-            bytesPerSec >= 1024.0 * 1024.0 -> {
-                String.format(Locale.US, "%.1f MB/s", bytesPerSec / (1024.0 * 1024.0))
-            }
-            bytesPerSec >= 1024.0 -> {
-                String.format(Locale.US, "%.1f KB/s", bytesPerSec / 1024.0)
-            }
-            else -> {
-                String.format(Locale.US, "%.0f B/s", bytesPerSec)
-            }
+            gb >= 1.0 -> String.format(Locale.US, "%.1f GB/s", gb)
+            mb >= 1.0 -> String.format(Locale.US, "%.1f MB/s", mb)
+            kb >= 1.0 -> String.format(Locale.US, "%.0f KB/s", kb)
+            else -> ""
         }
     }
 }
@@ -124,70 +124,18 @@ class UploadRepository(
     private val photosClient: GooglePhotosClient = GooglePhotosClient(),
     private val hashCache: UploadHashCache = UploadHashCache(context),
     private val isInternetAvailable: () -> Boolean = { DeviceConditions.isInternetAvailable(context) },
-    private val calculateSha1: suspend (File) -> com.reiux.lumen.util.Sha1Result = { FileHasher.calculateSha1(it) }
+    private val calculateSha1: suspend (File) -> Sha1Result = { FileHasher.calculateSha1(it) }
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private val queueDbScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
+    private val cancelGeneration = java.util.concurrent.atomic.AtomicLong(0L)
     private var uploadJob: Job? = null
     private var speedTickerJob: Job? = null
     private val jobLock = Any()
     private val speedTracker = UploadSpeedTracker()
-    private val albumCreationLocks = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.sync.Mutex>()
     private val remoteDedupMutex = Mutex()
     private var lastRemoteDedupTime = 0L
-
-    init {
-        scope.launch {
-            settingsRepository.settings
-                .map { it.folders.filter { f -> !f.enabled } }
-                .distinctUntilChanged()
-                .collect { disabledFolders ->
-                    if (disabledFolders.isNotEmpty()) {
-                        pruneQueuedItemsForDisabledFolders(disabledFolders)
-                    }
-                }
-        }
-    }
-
-    fun pruneQueuedItemsForDisabledFolders(disabledFolders: List<com.reiux.lumen.data.model.BackupFolder>) {
-        if (disabledFolders.isEmpty()) return
-        val droppedItems = mutableListOf<UploadItem>()
-        synchronized(_queue) {
-            val current = _queue.value
-            if (current.isEmpty()) return
-            val (toDrop, toKeep) = current.partition { item ->
-                // Never prune or delete staged files of in-flight worker items or completed history;
-                // only prune pending QUEUED / STOPPED items.
-                val canSafelyPrune = item.status == UploadStatus.QUEUED || item.status == UploadStatus.STOPPED
-                if (!canSafelyPrune) {
-                    false
-                } else {
-                    val checkPath = item.originalFilePath ?: item.filePath
-                    disabledFolders.any { disabled ->
-                        val accountMatches = disabled.accountEmail.isNullOrBlank() ||
-                            item.accountEmail.isNullOrBlank() ||
-                            disabled.accountEmail.equals(item.accountEmail, ignoreCase = true)
-                        accountMatches && com.reiux.lumen.util.FolderWatcherManager.isPathMatchingFolder(checkPath, disabled)
-                    }
-                }
-            }
-            if (toDrop.isNotEmpty()) {
-                _queue.value = toKeep
-                _currentUploadingItem.value = getActiveUploadingItem()
-                droppedItems.addAll(toDrop)
-            }
-        }
-        for (dropped in droppedItems) {
-            MediaFileReader.cleanupStagedFile(context, File(dropped.filePath))
-            LumenLogger.i("UploadEngine") { "Dropped queued item '${dropped.fileName}' (${dropped.filePath}) because folder is disabled." }
-        }
-    }
-
-    fun pruneQueuedItemsForDisabledFolders(disabledFolderPaths: List<String>, accountEmail: String? = null) {
-        val folders = disabledFolderPaths.map { path ->
-            com.reiux.lumen.data.model.BackupFolder(path, "", enabled = false, accountEmail = accountEmail)
-        }
-        pruneQueuedItemsForDisabledFolders(folders)
-    }
 
     private val _queue = MutableStateFlow<List<UploadItem>>(emptyList())
     val queue: StateFlow<List<UploadItem>> = _queue.asStateFlow()
@@ -217,63 +165,138 @@ class UploadRepository(
     private val _skippedCount = MutableStateFlow(0)
     val skippedCount: StateFlow<Int> = _skippedCount.asStateFlow()
 
-    private val _accountBlock = MutableStateFlow<AccountBlock?>(null)
-    val accountBlock: StateFlow<AccountBlock?> = _accountBlock.asStateFlow()
+    private val blockController = AccountBlockController(context, settingsRepository)
+    val accountBlock: StateFlow<AccountBlock?> = blockController.accountBlock
 
-    private val _albumSyncState = MutableStateFlow<AlbumSyncState>(AlbumSyncState.Idle)
-    val albumSyncState: StateFlow<AlbumSyncState> = _albumSyncState.asStateFlow()
-    private var albumSyncJob: Job? = null
-    private val albumSyncJobLock = Any()
-    private val pendingSyncFolders = LinkedHashMap<String, BackupFolder>()
+    private val postBackupCleaner = PostBackupCleaner(context, settingsRepository)
 
-    /** Pure lookup safe to call inside StateFlow combine blocks without mutating _accountBlock. */
-    fun peekAccountBlock(email: String): AccountBlock? {
-        val current = _accountBlock.value
-        if (current != null && current.accountEmail.equals(email, ignoreCase = true)) {
-            if (!SettingsRepository.isBlockExpired(current)) {
-                return current
-            }
+    private val albumSyncCoordinator = AlbumSyncCoordinator(
+        context = context,
+        scope = scope,
+        settingsRepository = settingsRepository,
+        accountRepository = accountRepository,
+        authClient = authClient,
+        photosClient = photosClient,
+        hashCache = hashCache,
+        isInternetAvailable = isInternetAvailable,
+        calculateSha1 = calculateSha1,
+        getAccountBlock = { email -> getAccountBlock(email) },
+        triggerAccountBlock = { email, kind, rawDetail, retryAfterSec ->
+            triggerAccountBlock(email, kind, rawDetail, retryAfterSec)
+        },
+        findRemoteMediaByHashWithRateLimit = { tokenProvider, bearerToken, accountEmail, sha1Bytes, opId, onNetworkError ->
+            findRemoteMediaByHashWithRateLimit(tokenProvider, bearerToken, accountEmail, sha1Bytes, opId, onNetworkError)
+        },
+        onStopQueueItemsForMissingAlbum = { accountEmail, rawTitle ->
+            stopPendingItemsForMissingAlbum(accountEmail, rawTitle)
         }
-        return settingsRepository.getAccountBlock(email)
+    )
+    val albumSyncState: StateFlow<AlbumSyncState> = albumSyncCoordinator.albumSyncState
+
+    init {
+        scope.launch {
+            settingsRepository.settings
+                .map { it.folders.filter { f -> !f.enabled } }
+                .distinctUntilChanged()
+                .collect { disabledFolders ->
+                    if (disabledFolders.isNotEmpty()) {
+                        pruneQueuedItemsForDisabledFolders(disabledFolders)
+                    }
+                }
+        }
     }
 
-    fun getAccountBlock(email: String): AccountBlock? {
-        val current = _accountBlock.value
-        if (current != null && current.accountEmail.equals(email, ignoreCase = true)) {
-            if (current.kind == AuthFailureKind.RATE_LIMITED && current.retryAfterTimestamp != null && System.currentTimeMillis() >= current.retryAfterTimestamp) {
-                clearAccountBlock(email)
-                return null
+    fun pruneQueuedItemsForDisabledFolders(disabledFolders: List<BackupFolder>) {
+        if (disabledFolders.isEmpty()) return
+        val droppedItems = mutableListOf<UploadItem>()
+        synchronized(_queue) {
+            val current = _queue.value
+            if (current.isEmpty()) return
+            val (toDrop, toKeep) = current.partition { item ->
+                // Never prune or delete staged files of in-flight worker items or completed history;
+                // only prune pending QUEUED / STOPPED items.
+                val canSafelyPrune = item.status == UploadStatus.QUEUED || item.status == UploadStatus.STOPPED
+                if (!canSafelyPrune) {
+                    false
+                } else {
+                    val checkPath = item.originalFilePath ?: item.filePath
+                    disabledFolders.any { disabled ->
+                        val accountMatches = disabled.accountEmail.isNullOrBlank() ||
+                            item.accountEmail.isNullOrBlank() ||
+                            disabled.accountEmail.equals(item.accountEmail, ignoreCase = true)
+                        accountMatches && FolderWatcherManager.isPathMatchingFolder(checkPath, disabled)
+                    }
+                }
             }
-            return current
+            if (toDrop.isNotEmpty()) {
+                _queue.value = toKeep
+                _currentUploadingItem.value = getActiveUploadingItem()
+                droppedItems.addAll(toDrop)
+            }
         }
-        val persisted = settingsRepository.getAccountBlock(email)
-        if (persisted != null && _accountBlock.value != persisted) {
-            _accountBlock.value = persisted
+        if (droppedItems.isNotEmpty()) {
+            val droppedIds = droppedItems.map { it.id }
+            val droppedPaths = droppedItems.map { it.filePath }
+            queueDbScope.launch {
+                hashCache.removePendingItemsSync(droppedIds)
+                droppedPaths.forEach { MediaFileReader.cleanupStagedFile(context, File(it)) }
+            }
+            droppedItems.forEach { dropped ->
+                LumenLogger.i("UploadEngine") { "Dropped queued item '${dropped.fileName}' (${dropped.filePath}) because folder is disabled." }
+            }
         }
-        return persisted
     }
+
+    fun getPersistedPendingFilePaths(): Set<String> = hashCache.getPendingFilePathsSync()
+
+    fun recoverPersistedQueueOnStartup() {
+        val generationAtStart = cancelGeneration.get()
+        queueDbScope.launch {
+            val recovered = hashCache.loadAndRecoverPendingQueueSync()
+            if (recovered.isEmpty() || cancelGeneration.get() != generationAtStart) return@launch
+            val addedCount = mergeRecoveredItemsLocked(recovered, generationAtStart)
+            if (addedCount > 0 && cancelGeneration.get() == generationAtStart) {
+                LumenLogger.i("UploadEngine") { "Recovered $addedCount persisted queue item(s) after cold start" }
+                maybeResumeRecoveredQueue(recovered)
+            }
+        }
+    }
+
+    private fun mergeRecoveredItemsLocked(recovered: List<UploadItem>, expectedGeneration: Long): Int = synchronized(_queue) {
+        if (cancelGeneration.get() != expectedGeneration) return@synchronized 0
+        val existingIds = _queue.value.map { it.id }.toSet()
+        val toAdd = recovered.filter { it.id !in existingIds }
+        if (toAdd.isEmpty()) return@synchronized 0
+        _queue.value = _queue.value + toAdd
+        toAdd.size
+    }
+
+    private fun maybeResumeRecoveredQueue(recovered: List<UploadItem>) {
+        if (recovered.none { it.status == UploadStatus.QUEUED }) return
+        val account = accountRepository?.selectedAccount?.value
+            ?: accountRepository?.accounts?.value?.firstOrNull() ?: return
+        val s = settingsRepository.settings.value
+        startQueue(account, s.storageSaverQuality, s.useQuota)
+    }
+
+    fun pruneQueuedItemsForDisabledFolders(disabledFolderPaths: List<String>, accountEmail: String? = null) {
+        val folders = disabledFolderPaths.map { path ->
+            BackupFolder(path, "", enabled = false, accountEmail = accountEmail)
+        }
+        pruneQueuedItemsForDisabledFolders(folders)
+    }
+
+    fun peekAccountBlock(email: String): AccountBlock? = blockController.peekAccountBlock(email)
+
+    fun getAccountBlock(email: String): AccountBlock? = blockController.getAccountBlock(email)
 
     fun triggerAccountBlock(email: String, kind: AuthFailureKind, rawDetail: String? = null, retryAfterSec: Long? = null) {
-        val retryAfterTs = if (retryAfterSec != null) System.currentTimeMillis() + (retryAfterSec * 1000L) else if (kind == AuthFailureKind.RATE_LIMITED) System.currentTimeMillis() + (30 * 1000L) else null
-        val block = AccountBlock(
-            kind = kind,
-            timestamp = System.currentTimeMillis(),
-            accountEmail = email,
-            retryAfterTimestamp = retryAfterTs,
-            rawDetail = rawDetail
-        )
-
         var hasOtherActiveItems = false
-
+        val failedIds = mutableListOf<String>()
         synchronized(_queue) {
             _queue.value = _queue.value.map { item ->
                 val isTargetAccount = item.accountEmail == null || item.accountEmail.equals(email, ignoreCase = true)
-                val isActiveStatus = item.status == UploadStatus.QUEUED ||
-                    item.status == UploadStatus.HASHING ||
-                    item.status == UploadStatus.CHECKING ||
-                    item.status == UploadStatus.UPLOADING ||
-                    item.status == UploadStatus.COMMITTING
-
+                val isActiveStatus = isInFlightStatus(item.status)
                 if (isActiveStatus && isTargetAccount) {
                     val err = when (kind) {
                         AuthFailureKind.RATE_LIMITED -> "Rate limited by Google Photos"
@@ -281,6 +304,7 @@ class UploadRepository(
                         AuthFailureKind.ACCOUNT_RESTRICTED -> "Account restricted by Google"
                         else -> "Upload paused"
                     }
+                    failedIds.add(item.id)
                     item.copy(status = UploadStatus.FAILED, error = err, bytesUploaded = 0L)
                 } else {
                     if (isActiveStatus) hasOtherActiveItems = true
@@ -289,47 +313,21 @@ class UploadRepository(
             }
             _currentUploadingItem.value = getActiveUploadingItem()
         }
+        if (failedIds.isNotEmpty()) {
+            syncPendingItemsToDb(failedIds)
+        }
 
         if (!hasOtherActiveItems) {
             pausedFlag.set(false)
             _isPaused.value = false
             detachAndCancelJobs()
-            speedTracker.reset()
-            _uploadSpeed.value = null
-            _isUploading.value = false
-            _currentUploadingItem.value = null
-            _conditionNotice.value = null
+            resetUploadRuntimeState()
         }
 
-        settingsRepository.setAccountBlock(block)
-        _accountBlock.value = block
-
-        LumenLogger.logBlocked(
-            runId = "CircuitBreaker",
-            reasonCode = kind.name,
-            userMessage = when (kind) {
-                AuthFailureKind.SIGN_IN_REQUIRED -> "Google is asking you to sign in again. Uploads are paused."
-                AuthFailureKind.ACCOUNT_RESTRICTED -> "Google has restricted this account. Uploads are stopped."
-                AuthFailureKind.RATE_LIMITED -> "Google upload rate limit reached. Uploads paused."
-                else -> "Upload paused due to account protection."
-            },
-            suggestedAction = when (kind) {
-                AuthFailureKind.SIGN_IN_REQUIRED -> "Sign in again in Accounts tab."
-                AuthFailureKind.ACCOUNT_RESTRICTED -> "Check your Google account directly; do not keep retrying."
-                AuthFailureKind.RATE_LIMITED -> "Uploads will resume automatically when rate limit expires."
-                else -> "Check account status."
-            }
-        )
-
-        postBlockNotification(block)
+        blockController.recordBlockAndNotify(email, kind, rawDetail, retryAfterSec)
     }
 
-    fun clearAccountBlock(email: String) {
-        settingsRepository.clearAccountBlock(email)
-        if (_accountBlock.value?.accountEmail.equals(email, ignoreCase = true)) {
-            _accountBlock.value = null
-        }
-    }
+    fun clearAccountBlock(email: String) = blockController.clearAccountBlock(email)
 
     fun removeAccountData(email: String) {
         val cleanEmail = email.trim()
@@ -355,13 +353,7 @@ class UploadRepository(
                     _skippedCount.value = keep.count { it.status == UploadStatus.SKIPPED }
                     _currentUploadingItem.value = getActiveUploadingItem()
                 }
-                hasRemainingActiveItems = keep.any { item ->
-                    item.status == UploadStatus.QUEUED ||
-                        item.status == UploadStatus.HASHING ||
-                        item.status == UploadStatus.CHECKING ||
-                        item.status == UploadStatus.UPLOADING ||
-                        item.status == UploadStatus.COMMITTING
-                }
+                hasRemainingActiveItems = keep.any { isInFlightStatus(it.status) }
             }
 
             if (!hasRemainingActiveItems && (uploadJob != null || speedTickerJob != null || _isUploading.value)) {
@@ -380,86 +372,138 @@ class UploadRepository(
             job?.cancel()
             ticker?.cancel()
         }
-        if (shouldResetUploadState) {
-            speedTracker.reset()
-            _uploadSpeed.value = null
-            _isUploading.value = false
-            _currentUploadingItem.value = null
-            _conditionNotice.value = null
-        }
+        if (shouldResetUploadState) resetUploadRuntimeState()
 
-        for (path in removedPaths) {
-            MediaFileReader.cleanupStagedFile(context, File(path))
-        }
-
-        val lockPrefix = "${cleanEmail.lowercase(Locale.ROOT)}:"
-        val lockIter = albumCreationLocks.keys.iterator()
-        while (lockIter.hasNext()) {
-            if (lockIter.next().startsWith(lockPrefix)) {
-                lockIter.remove()
+        if (removedPaths.isNotEmpty()) {
+            queueDbScope.launch {
+                removedPaths.forEach { MediaFileReader.cleanupStagedFile(context, File(it)) }
             }
         }
-
-        synchronized(albumSyncJobLock) {
-            val syncIter = pendingSyncFolders.keys.iterator()
-            while (syncIter.hasNext()) {
-                if (syncIter.next().startsWith(lockPrefix)) {
-                    syncIter.remove()
-                }
-            }
-        }
-
+        albumSyncCoordinator.clearAccountState(cleanEmail)
         authClient.invalidateCache(cleanEmail)
-        clearAccountBlock(cleanEmail)
-        if (_accountBlock.value?.accountEmail?.trim()?.equals(cleanEmail, ignoreCase = true) == true) {
-            _accountBlock.value = null
-        }
-
-        scope.launch {
-            hashCache.deleteForAccount(cleanEmail)
-        }
+        blockController.clearIfMatchesTrimmed(cleanEmail)
+        queueDbScope.launch { hashCache.deleteForAccount(cleanEmail) }
 
         LumenLogger.i("UploadEngine") {
             "Removed account queue/state for ${LumenLogger.redact(cleanEmail)} (removedQueueItems=${removedPaths.size})"
         }
     }
 
-    suspend fun purgeAccountHashCache(email: String) {
-        hashCache.deleteForAccount(email)
+    suspend fun purgeAccountHashCache(email: String) = hashCache.deleteForAccount(email)
+
+    suspend fun scanReclaimableFiles(accountEmail: String): ReclaimScanResult {
+        return SpaceReclamationManager(context, settingsRepository, hashCache)
+            .scanReclaimableFiles(accountEmail, currentProtectedQueuePaths())
     }
 
-    private fun postBlockNotification(block: AccountBlock) {
-        try {
-            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? android.app.NotificationManager ?: return
-            val title = when (block.kind) {
-                AuthFailureKind.SIGN_IN_REQUIRED -> "Lumen: Sign-in Required"
-                AuthFailureKind.ACCOUNT_RESTRICTED -> "Lumen: Account Restricted"
-                AuthFailureKind.RATE_LIMITED -> "Lumen: Rate Limited"
-                else -> "Lumen: Account Action Required"
-            }
-            val text = when (block.kind) {
-                AuthFailureKind.SIGN_IN_REQUIRED -> "Google asked you to sign in again. Uploads paused."
-                AuthFailureKind.ACCOUNT_RESTRICTED -> "Google restricted this account. Uploads stopped."
-                AuthFailureKind.RATE_LIMITED -> "Rate limit reached. Will resume automatically."
-                else -> "Uploads paused."
-            }
-            val notif = androidx.core.app.NotificationCompat.Builder(context, "lumen_backup_channel")
-                .setSmallIcon(android.R.drawable.stat_notify_error)
-                .setContentTitle(title)
-                .setContentText(text)
-                .setPriority(androidx.core.app.NotificationCompat.PRIORITY_HIGH)
-                .setAutoCancel(true)
-                .build()
-            nm.notify(9001, notif)
-        } catch (_: Exception) {}
+    suspend fun reverifyReclaimBatch(accountEmail: String, batch: List<ReclaimCandidate>): List<ReclaimCandidate> {
+        return SpaceReclamationManager(context, settingsRepository, hashCache)
+            .reverifyBatchBeforeTrash(accountEmail, batch, currentProtectedQueuePaths())
     }
 
-    private fun getActiveUploadingItem(): UploadItem? {
-        val q = _queue.value
-        return q.firstOrNull { it.status == UploadStatus.UPLOADING }
-            ?: q.firstOrNull { it.status == UploadStatus.COMMITTING }
-            ?: q.firstOrNull { it.status == UploadStatus.CHECKING }
-            ?: q.firstOrNull { it.status == UploadStatus.HASHING }
+    private fun currentProtectedQueuePaths(): Set<String> = synchronized(_queue) {
+        _queue.value
+            .filter { isInFlightStatus(it.status) || it.status == UploadStatus.STOPPED }
+            .map { PostBackupCleaner.canonicalize(File(it.originalFilePath ?: it.filePath)) }
+            .toSet()
+    }
+
+    suspend fun queryBackupStats(year: Int): BackupStatsSummary = hashCache.queryBackupStats(year)
+
+    suspend fun hasBackupBeforeRecapCutoff(year: Int): Boolean = hashCache.hasBackupBeforeRecapCutoff(year)
+
+    fun syncFoldersToAlbums(targetFolders: List<BackupFolder>? = null) =
+        albumSyncCoordinator.syncFoldersToAlbums(targetFolders)
+
+    fun cancelAlbumSync() = albumSyncCoordinator.cancelAlbumSync()
+
+    fun resetAlbumSyncState() = albumSyncCoordinator.resetAlbumSyncState()
+
+    internal data class EnqueuePolicy(
+        val storageSaver: Boolean,
+        val useQuota: Boolean = false,
+        val targetAlbumMode: AlbumTargetMode = AlbumTargetMode.NONE,
+        val customAlbumName: String? = null,
+        val customAlbumNickname: String? = null,
+        val allowDeleteAfterBackup: Boolean = false,
+        val isManualTrigger: Boolean = false
+    )
+
+    internal fun enqueueScannedWithPolicy(
+        scannedFiles: List<ScannedFile>,
+        account: GoogleAccount,
+        policy: EnqueuePolicy
+    ) {
+        if (scannedFiles.isEmpty()) return
+        val result = enqueueIntoMemoryLocked(scannedFiles, account, policy)
+        if (result.replacedIds.isNotEmpty() || result.persistedIds.isNotEmpty()) {
+            queueDbScope.launch {
+                if (result.replacedIds.isNotEmpty()) hashCache.removePendingItemsSync(result.replacedIds)
+                syncPendingItemsNow(result.persistedIds)
+            }
+        }
+        if (result.enqueuedCount > 0) {
+            LumenLogger.i("UploadEngine") {
+                "Enqueued ${result.enqueuedCount} files for ${LumenLogger.redact(account.email)} (${result.totalBytes / (1024 * 1024)}MB total). Total queue size: ${result.newQueueSize}"
+            }
+        }
+        startQueue(account, policy.storageSaver, policy.useQuota)
+    }
+
+    private data class EnqueueBatchResult(
+        val enqueuedCount: Int = 0,
+        val totalBytes: Long = 0L,
+        val newQueueSize: Int = 0,
+        val persistedIds: List<String> = emptyList(),
+        val replacedIds: List<String> = emptyList()
+    )
+
+    private fun enqueueIntoMemoryLocked(
+        scannedFiles: List<ScannedFile>,
+        account: GoogleAccount,
+        policy: EnqueuePolicy
+    ): EnqueueBatchResult = synchronized(_queue) {
+        val currentQueue = _queue.value
+        val uniqueFiles = filterUniqueNewFilesLocked(currentQueue, scannedFiles, account.email)
+        if (uniqueFiles.isEmpty()) return@synchronized EnqueueBatchResult()
+
+        val keysToEnqueue = uniqueFiles.map { "${account.email.lowercase()}:${it.file.absolutePath}" }.toSet()
+        val newItems = uniqueFiles.map { sf ->
+            UploadItem(
+                id = UUID.randomUUID().toString(),
+                filePath = sf.file.absolutePath,
+                fileName = sf.file.name,
+                fileSize = sf.size,
+                status = UploadStatus.QUEUED,
+                targetAlbumMode = policy.targetAlbumMode,
+                customAlbumName = policy.customAlbumName,
+                customAlbumNickname = policy.customAlbumNickname,
+                accountEmail = account.email,
+                originalFilePath = sf.originalFilePath ?: sf.file.absolutePath,
+                // Capture the policy per item: a second account's items can join a queue
+                // that was started for a first account (startQueue early-returns then),
+                // so workers must read the flags from the item, not the queue args.
+                storageSaver = policy.storageSaver,
+                useQuota = policy.useQuota,
+                allowDeleteAfterBackup = policy.allowDeleteAfterBackup,
+                isManualTrigger = policy.isManualTrigger
+            )
+        }
+        val (droppedOld, remainingQueue) = currentQueue.partition {
+            "${(it.accountEmail ?: account.email).lowercase()}:${it.filePath}" in keysToEnqueue
+        }
+        val updatedQueue = ArrayList<UploadItem>(remainingQueue.size + newItems.size).apply {
+            addAll(remainingQueue)
+            addAll(newItems)
+        }
+        _queue.value = updatedQueue
+        EnqueueBatchResult(
+            enqueuedCount = newItems.size,
+            totalBytes = newItems.sumOf { it.fileSize },
+            newQueueSize = updatedQueue.size,
+            persistedIds = newItems.map { it.id },
+            replacedIds = droppedOld.map { it.id }
+        )
     }
 
     fun enqueueFiles(
@@ -467,7 +511,7 @@ class UploadRepository(
         account: GoogleAccount,
         storageSaver: Boolean,
         useQuota: Boolean = false,
-        targetAlbumMode: com.reiux.lumen.data.model.AlbumTargetMode = com.reiux.lumen.data.model.AlbumTargetMode.NONE,
+        targetAlbumMode: AlbumTargetMode = AlbumTargetMode.NONE,
         customAlbumName: String? = null,
         customAlbumNickname: String? = null,
         originalFilePaths: List<String?>? = null,
@@ -476,15 +520,18 @@ class UploadRepository(
         val scanned = files.mapIndexed { index, file ->
             ScannedFile(file, file.length(), originalFilePaths?.getOrNull(index) ?: file.absolutePath)
         }
-        enqueueScannedFiles(
+        enqueueScannedWithPolicy(
             scannedFiles = scanned,
             account = account,
-            storageSaver = storageSaver,
-            useQuota = useQuota,
-            targetAlbumMode = targetAlbumMode,
-            customAlbumName = customAlbumName,
-            customAlbumNickname = customAlbumNickname,
-            allowDeleteAfterBackup = allowDeleteAfterBackup
+            policy = EnqueuePolicy(
+                storageSaver = storageSaver,
+                useQuota = useQuota,
+                targetAlbumMode = targetAlbumMode,
+                customAlbumName = customAlbumName,
+                customAlbumNickname = customAlbumNickname,
+                allowDeleteAfterBackup = allowDeleteAfterBackup,
+                isManualTrigger = false
+            )
         )
     }
 
@@ -493,90 +540,71 @@ class UploadRepository(
         account: GoogleAccount,
         storageSaver: Boolean,
         useQuota: Boolean = false,
-        targetAlbumMode: com.reiux.lumen.data.model.AlbumTargetMode = com.reiux.lumen.data.model.AlbumTargetMode.NONE,
+        targetAlbumMode: AlbumTargetMode = AlbumTargetMode.NONE,
         customAlbumName: String? = null,
         customAlbumNickname: String? = null,
         allowDeleteAfterBackup: Boolean = false
     ) {
-        if (scannedFiles.isEmpty()) return
+        enqueueScannedWithPolicy(
+            scannedFiles = scannedFiles,
+            account = account,
+            policy = EnqueuePolicy(
+                storageSaver = storageSaver,
+                useQuota = useQuota,
+                targetAlbumMode = targetAlbumMode,
+                customAlbumName = customAlbumName,
+                customAlbumNickname = customAlbumNickname,
+                allowDeleteAfterBackup = allowDeleteAfterBackup,
+                isManualTrigger = false
+            )
+        )
+    }
 
-        var enqueuedCount = 0
-        var totalBytes = 0L
-        var newQueueSize = 0
+    private fun syncPendingItemsToDb(ids: Collection<String>) {
+        val targetIds = ids.toList()
+        if (targetIds.isEmpty()) return
+        queueDbScope.launch { syncPendingItemsNow(targetIds) }
+    }
 
+    private fun syncPendingItemsNow(ids: Collection<String>) {
+        val toUpsert = mutableListOf<UploadItem>()
+        val toDelete = mutableListOf<String>()
         synchronized(_queue) {
-            val currentQueue = _queue.value
-            val activeKeys = currentQueue
-                .filter {
-                    it.status == UploadStatus.QUEUED ||
-                        it.status == UploadStatus.HASHING ||
-                        it.status == UploadStatus.CHECKING ||
-                        it.status == UploadStatus.UPLOADING ||
-                        it.status == UploadStatus.COMMITTING
+            val byId = _queue.value.associateBy { it.id }
+            for (id in ids) {
+                val cur = byId[id]
+                if (cur != null && UploadHashCache.isPersistableQueueStatus(cur.status)) {
+                    toUpsert.add(cur)
+                } else {
+                    toDelete.add(id)
                 }
-                .map { "${(it.accountEmail ?: account.email).lowercase()}:${it.filePath}" }
-                .toSet()
-
-            val seenInBatch = HashSet<String>()
-            val uniqueFiles = scannedFiles.filter { sf ->
-                val key = "${account.email.lowercase()}:${sf.file.absolutePath}"
-                key !in activeKeys && seenInBatch.add(key)
-            }
-
-            if (uniqueFiles.isNotEmpty()) {
-                val keysToEnqueue = uniqueFiles.map { "${account.email.lowercase()}:${it.file.absolutePath}" }.toSet()
-                val newItems = uniqueFiles.map { sf ->
-                    UploadItem(
-                        id = UUID.randomUUID().toString(),
-                        filePath = sf.file.absolutePath,
-                        fileName = sf.file.name,
-                        fileSize = sf.size,
-                        status = UploadStatus.QUEUED,
-                        targetAlbumMode = targetAlbumMode,
-                        customAlbumName = customAlbumName,
-                        customAlbumNickname = customAlbumNickname,
-                        accountEmail = account.email,
-                        originalFilePath = sf.originalFilePath ?: sf.file.absolutePath,
-                        // Capture the policy per item: a second account's items can join a queue
-                        // that was started for a first account (startQueue early-returns then),
-                        // so workers must read the flags from the item, not the queue args.
-                        storageSaver = storageSaver,
-                        useQuota = useQuota,
-                        allowDeleteAfterBackup = allowDeleteAfterBackup
-                    )
-                }
-
-                val remainingQueue = currentQueue.filter {
-                    "${(it.accountEmail ?: account.email).lowercase()}:${it.filePath}" !in keysToEnqueue
-                }
-                val updatedQueue = ArrayList<UploadItem>(remainingQueue.size + newItems.size).apply {
-                    addAll(remainingQueue)
-                    addAll(newItems)
-                }
-                _queue.value = updatedQueue
-                enqueuedCount = newItems.size
-                totalBytes = newItems.sumOf { it.fileSize }
-                newQueueSize = updatedQueue.size
             }
         }
-
-        if (enqueuedCount > 0) {
-            LumenLogger.i("UploadEngine") {
-                "Enqueued $enqueuedCount files for ${LumenLogger.redact(account.email)} (${totalBytes / (1024 * 1024)}MB total). Total queue size: $newQueueSize"
-            }
-        }
-        startQueue(account, storageSaver, useQuota)
+        if (toDelete.isNotEmpty()) hashCache.removePendingItemsSync(toDelete)
+        if (toUpsert.isNotEmpty()) hashCache.upsertPendingItemsSync(toUpsert)
     }
 
-    private fun hasEligibleQueuedItems(fallbackAccountEmail: String): Boolean {
-        return synchronized(_queue) {
-            _queue.value.any {
-                it.status == UploadStatus.QUEUED && peekAccountBlock(it.accountEmail ?: fallbackAccountEmail) == null
-            }
+    private fun filterUniqueNewFilesLocked(
+        currentQueue: List<UploadItem>,
+        scannedFiles: List<ScannedFile>,
+        accountEmail: String
+    ): List<ScannedFile> {
+        val activeKeys = currentQueue
+            .filter { isInFlightStatus(it.status) }
+            .map { "${(it.accountEmail ?: accountEmail).lowercase()}:${it.filePath}" }
+            .toSet()
+        val seenInBatch = HashSet<String>()
+        return scannedFiles.filter { sf ->
+            val key = "${accountEmail.lowercase()}:${sf.file.absolutePath}"
+            key !in activeKeys && seenInBatch.add(key)
         }
     }
 
-    fun startQueue(account: GoogleAccount, storageSaver: Boolean, useQuota: Boolean = false) {
+    fun startQueue(
+        account: GoogleAccount,
+        storageSaver: Boolean,
+        useQuota: Boolean = false
+    ) {
         startQueue(account, storageSaver, useQuota, preservePauseState = false)
     }
 
@@ -617,86 +645,95 @@ class UploadRepository(
             _isUploading.value = true
 
             speedTickerJob?.cancel()
-            val ticker = scope.launch {
-                while (isActive) {
-                    delay(500)
-                    if (_isUploading.value && !_isPaused.value) {
-                        val speed = speedTracker.tick()
-                        if (_isUploading.value && !_isPaused.value) {
-                            _uploadSpeed.value = speed
-                        } else {
-                            _uploadSpeed.value = null
-                        }
-                    } else if (_isPaused.value) {
-                        _uploadSpeed.value = null
-                    }
-                }
-            }
+            val ticker = launchSpeedTicker()
             speedTickerJob = ticker
 
             lateinit var job: Job
             job = scope.launch(start = CoroutineStart.LAZY) {
-                var finishedCleanly = false
-                try {
-                    while (isActive) {
-                        processQueue(account, storageSaver, useQuota)
-                        // Re-check atomically under jobLock -> _queue so items enqueued right as
-                        // workers exited are drained instead of stranded behind a dying uploadJob.
-                        val shouldContinue = synchronized(jobLock) {
-                            uploadJob === job && isActive && hasEligibleQueuedItems(account.email)
-                        }
-                        if (!shouldContinue) break
-                    }
-                    finishedCleanly = isActive
-                } finally {
-                    ticker.cancel()
-                    // Only reset shared state if this job is still the current one and no new
-                    // eligible items arrived before jobLock was acquired.
-                    var relaunchNeeded = false
-                    val isCurrent = synchronized(jobLock) {
-                        if (uploadJob === job) {
-                            uploadJob = null
-                            if (speedTickerJob === ticker) {
-                                speedTickerJob = null
-                            }
-                            if (finishedCleanly && hasEligibleQueuedItems(account.email)) {
-                                relaunchNeeded = true
-                                startQueue(account, storageSaver, useQuota, preservePauseState = true)
-                                if (uploadJob == null) {
-                                    relaunchNeeded = false
-                                    pausedFlag.set(false)
-                                    _isPaused.value = false
-                                    _isUploading.value = false
-                                    speedTracker.reset()
-                                    _uploadSpeed.value = null
-                                    _currentUploadingItem.value = null
-                                    _conditionNotice.value = null
-                                }
-                            } else {
-                                pausedFlag.set(false)
-                                _isPaused.value = false
-                                _isUploading.value = false
-                                speedTracker.reset()
-                                _uploadSpeed.value = null
-                                _currentUploadingItem.value = null
-                                _conditionNotice.value = null
-                            }
-                            true
-                        } else {
-                            false
-                        }
-                    }
-                    LumenLogger.i("UploadEngine") { "Upload queue completed / finished" }
-                    if (isCurrent && finishedCleanly && !relaunchNeeded) {
-                        scope.launch(Dispatchers.Main) {
-                            com.reiux.lumen.util.EasterEggsManager.checkLateNightToast(context)
-                        }
-                    }
-                }
+                runQueueJob(job, ticker, account, storageSaver, useQuota)
             }
             uploadJob = job
             job.start()
         }
+    }
+
+    private fun launchSpeedTicker(): Job = scope.launch {
+        while (isActive) {
+            delay(500)
+            if (_isUploading.value && !_isPaused.value) {
+                val speed = speedTracker.tick()
+                _uploadSpeed.value = if (_isUploading.value && !_isPaused.value) speed else null
+            } else if (_isPaused.value) {
+                _uploadSpeed.value = null
+            }
+        }
+    }
+
+    private suspend fun runQueueJob(
+        job: Job,
+        ticker: Job,
+        account: GoogleAccount,
+        storageSaver: Boolean,
+        useQuota: Boolean
+    ) {
+        var finishedCleanly = false
+        try {
+            while (currentCoroutineContext().isActive) {
+                processQueue(account)
+            val stillActive = currentCoroutineContext().isActive
+            // Re-check atomically under jobLock -> _queue so items enqueued right as
+            // workers exited are drained instead of stranded behind a dying uploadJob.
+            val shouldContinue = synchronized(jobLock) {
+                uploadJob === job && stillActive && hasEligibleQueuedItems(account.email)
+            }
+                if (!shouldContinue) break
+            }
+            finishedCleanly = currentCoroutineContext().isActive
+        } finally {
+            ticker.cancel()
+            // Only reset shared state if this job is still the current one and no new
+            // eligible items arrived before jobLock was acquired.
+            var relaunchNeeded = false
+            val isCurrent = synchronized(jobLock) {
+                if (uploadJob === job) {
+                    uploadJob = null
+                    if (speedTickerJob === ticker) speedTickerJob = null
+                    if (finishedCleanly && hasEligibleQueuedItems(account.email)) {
+                        relaunchNeeded = true
+                        startQueue(account, storageSaver, useQuota, preservePauseState = true)
+                        if (uploadJob == null) {
+                            relaunchNeeded = false
+                            clearPausedAndRuntimeState()
+                        }
+                    } else {
+                        clearPausedAndRuntimeState()
+                    }
+                    true
+                } else {
+                    false
+                }
+            }
+            LumenLogger.i("UploadEngine") { "Upload queue completed / finished" }
+            if (isCurrent && finishedCleanly && !relaunchNeeded) {
+                scope.launch(Dispatchers.Main) {
+                    EasterEggsManager.checkLateNightToast(context)
+                }
+            }
+        }
+    }
+
+    private fun clearPausedAndRuntimeState() {
+        pausedFlag.set(false)
+        _isPaused.value = false
+        resetUploadRuntimeState()
+    }
+
+    private fun resetUploadRuntimeState() {
+        speedTracker.reset()
+        _uploadSpeed.value = null
+        _isUploading.value = false
+        _currentUploadingItem.value = null
+        _conditionNotice.value = null
     }
 
     /** Detaches the current upload/ticker jobs (so their cleanup won't touch shared state) and cancels them. */
@@ -727,40 +764,54 @@ class UploadRepository(
 
     fun clearCompleted() {
         val removedPaths = mutableListOf<String>()
+        val removedIds = mutableListOf<String>()
         synchronized(_queue) {
             val before = _queue.value.size
             val (keep, remove) = _queue.value.partition {
                 it.status != UploadStatus.COMPLETED &&
-                it.status != UploadStatus.SKIPPED &&
-                it.status != UploadStatus.FAILED &&
-                it.status != UploadStatus.STOPPED
+                    it.status != UploadStatus.SKIPPED &&
+                    it.status != UploadStatus.FAILED &&
+                    it.status != UploadStatus.STOPPED
             }
             _queue.value = keep
-            remove.forEach { removedPaths.add(it.filePath) }
+            remove.forEach {
+                removedPaths.add(it.filePath)
+                removedIds.add(it.id)
+            }
             _currentUploadingItem.value = getActiveUploadingItem()
             LumenLogger.i("UploadEngine") { "Cleared completed/stopped items (removed ${before - _queue.value.size} items)" }
         }
-        removedPaths.forEach { path ->
-            MediaFileReader.cleanupStagedFile(context, File(path))
+        if (removedIds.isNotEmpty() || removedPaths.isNotEmpty()) {
+            queueDbScope.launch {
+                if (removedIds.isNotEmpty()) hashCache.removePendingItemsSync(removedIds)
+                removedPaths.forEach { path -> MediaFileReader.cleanupStagedFile(context, File(path)) }
+            }
         }
     }
 
     fun retryFailedItems(itemIds: Set<String>) {
         if (itemIds.isEmpty()) return
         var retriedCount = 0
+        val retriedIds = mutableListOf<String>()
         synchronized(_queue) {
             _queue.value = _queue.value.map { item ->
                 if (item.id in itemIds && (item.status == UploadStatus.FAILED || item.status == UploadStatus.STOPPED)) {
                     retriedCount++
-                    item.copy(status = UploadStatus.QUEUED, error = null, bytesUploaded = 0L)
+                    retriedIds.add(item.id)
+                    item.copy(status = UploadStatus.QUEUED, error = null, bytesUploaded = 0L, isManualTrigger = true)
                 } else item
             }
             _currentUploadingItem.value = getActiveUploadingItem()
         }
+        if (retriedIds.isNotEmpty()) syncPendingItemsToDb(retriedIds)
         LumenLogger.i("UploadEngine") { "Re-queued $retriedCount failed/stopped items for retry" }
     }
 
-    fun resumeQueue(account: GoogleAccount, storageSaver: Boolean, useQuota: Boolean = false) {
+    fun resumeQueue(
+        account: GoogleAccount,
+        storageSaver: Boolean,
+        useQuota: Boolean = false
+    ) {
         val wasPaused = pausedFlag.getAndSet(false)
         _isPaused.value = false
         val isActiveJob = synchronized(jobLock) { uploadJob?.isActive == true }
@@ -772,23 +823,27 @@ class UploadRepository(
             return
         }
         val hasQueued = synchronized(_queue) {
-            _queue.value.any { it.status == UploadStatus.QUEUED }
+            var found = false
+            _queue.value = _queue.value.map {
+                if (it.status == UploadStatus.QUEUED) {
+                    found = true
+                    it.copy(isManualTrigger = true)
+                } else it
+            }
+            found
         }
         if (!hasQueued) return
         startQueue(account, storageSaver, useQuota)
     }
 
     fun cancelQueue() {
+        cancelGeneration.incrementAndGet()
         val pendingCount = _queue.value.count { it.status == UploadStatus.QUEUED || it.status == UploadStatus.UPLOADING }
         LumenLogger.w("UploadEngine") { "Cancelling upload queue ($pendingCount pending items)" }
         pausedFlag.set(false)
         _isPaused.value = false
         detachAndCancelJobs()
-        speedTracker.reset()
-        _uploadSpeed.value = null
-        _isUploading.value = false
-        _currentUploadingItem.value = null
-        _conditionNotice.value = null
+        resetUploadRuntimeState()
 
         val removedPaths = mutableListOf<String>()
         synchronized(_queue) {
@@ -798,8 +853,9 @@ class UploadRepository(
             _queue.value = keep
             remove.forEach { removedPaths.add(it.filePath) }
         }
-        removedPaths.forEach { path ->
-            MediaFileReader.cleanupStagedFile(context, File(path))
+        queueDbScope.launch {
+            hashCache.clearPendingQueueSync()
+            removedPaths.forEach { path -> MediaFileReader.cleanupStagedFile(context, File(path)) }
         }
     }
 
@@ -810,117 +866,111 @@ class UploadRepository(
         }
     }
 
-    private suspend fun processQueue(account: GoogleAccount, storageSaver: Boolean, useQuota: Boolean) {
+    private suspend fun processQueue(account: GoogleAccount) {
         val concurrency = settingsRepository.settings.value.uploadThreads.coerceIn(1, 20)
         LumenLogger.i("UploadEngine") { "processQueue started with $concurrency concurrent worker threads" }
 
         coroutineScope {
             val workers = List(concurrency) { workerIndex ->
-                launch {
-                    while (isActive) {
-                        waitIfPaused()
-
-                        // Atomically claim the next QUEUED item and immediately mark it HASHING
-                        var queueRemaining = 0
-                        val nextItem = synchronized(_queue) {
-                            val item = _queue.value.firstOrNull {
-                                it.status == UploadStatus.QUEUED && getAccountBlock(it.accountEmail ?: account.email) == null
-                            }
-                            if (item != null) {
-                                _queue.value = _queue.value.map {
-                                    if (it.id == item.id) it.copy(status = UploadStatus.HASHING) else it
-                                }
-                                _currentUploadingItem.value = getActiveUploadingItem()
-                                queueRemaining = _queue.value.count { it.status == UploadStatus.QUEUED }
-                            }
-                            item
-                        } ?: break
-
-                        val opId = "upl_${nextItem.id.take(8)}"
-                        LumenLogger.d("UploadEngine", opId = opId) {
-                            "Worker #$workerIndex picked item file='${nextItem.fileName}' size=${nextItem.fileSize}B queueRemaining=$queueRemaining"
-                        }
-
-                        // Enforce Wi-Fi and Charging constraints
-                        var conditionLogged = false
-                        while (isActive) {
-                            val settings = settingsRepository.settings.value
-                            val isWifiRequired = settings.wifiOnly
-                            val isChargingRequired = settings.chargingOnly
-
-                            val wifiOk = !isWifiRequired || DeviceConditions.isWifiConnected(context)
-                            val chargingOk = !isChargingRequired || DeviceConditions.isDeviceCharging(context)
-
-                            if (!wifiOk) {
-                                _conditionNotice.value = context.getString(R.string.condition_waiting_wifi)
-                                if (!conditionLogged) {
-                                    LumenLogger.w("UploadEngine", opId = opId) {
-                                        "Worker #$workerIndex waiting: Wi-Fi required but device is on cellular or offline"
-                                    }
-                                    conditionLogged = true
-                                }
-                                delay(2000)
-                                continue
-                            }
-                            if (!chargingOk) {
-                                _conditionNotice.value = context.getString(R.string.condition_waiting_charger)
-                                if (!conditionLogged) {
-                                    LumenLogger.w("UploadEngine", opId = opId) {
-                                        "Worker #$workerIndex waiting: Charging required but device is running on battery"
-                                    }
-                                    conditionLogged = true
-                                }
-                                delay(2000)
-                                continue
-                            }
-                            if (conditionLogged) {
-                                LumenLogger.i("UploadEngine", opId = opId) {
-                                    "Worker #$workerIndex: Device constraints satisfied (wifiOk=$wifiOk, chargingOk=$chargingOk), proceeding"
-                                }
-                            }
-                            _conditionNotice.value = null
-                            break
-                        }
-
-                        if (!isActive) break
-
-                        val itemAccountEmail = nextItem.accountEmail ?: account.email
-                        val itemAccount = accountRepository?.accounts?.value?.find { it.email.equals(itemAccountEmail, ignoreCase = true) }
-                            ?: account.takeIf { it.email.equals(itemAccountEmail, ignoreCase = true) }
-                        if (itemAccount == null) {
-                            updateItemError(nextItem.id, "Account $itemAccountEmail is no longer signed in")
-                            MediaFileReader.cleanupStagedFile(context, File(nextItem.filePath))
-                            continue
-                        }
-
-                        val tokenProvider: suspend () -> String = { authClient.getBearerToken(itemAccount) }
-
-                        try {
-                            uploadSingleItem(nextItem, tokenProvider, nextItem.storageSaver, nextItem.useQuota, itemAccountEmail, opId, workerIndex)
-                        } catch (e: Exception) {
-                            if (e is CancellationException) throw e
-                            LumenLogger.log(
-                                level = LogLevel.ERROR,
-                                tag = "UploadEngine",
-                                opId = opId,
-                                tr = e,
-                                fileName = nextItem.fileName,
-                                userMessage = "Unhandled error on item for account ${LumenLogger.redact(itemAccountEmail)}"
-                            ) {
-                                "Unhandled error on item for account ${LumenLogger.redact(itemAccountEmail)}: ${e.message}"
-                            }
-                            val errorMsg = if (e is com.reiux.lumen.util.AuthFailureException) {
-                                "Authentication failed for $itemAccountEmail: ${e.message}"
-                            } else {
-                                "Upload failed: ${e.message}"
-                            }
-                            updateItemError(nextItem.id, errorMsg)
-                        }
-                    }
-                }
+                launch { runWorkerLoop(workerIndex, account) }
             }
             workers.joinAll()
         }
+    }
+
+    private suspend fun runWorkerLoop(workerIndex: Int, fallbackAccount: GoogleAccount) {
+        while (currentCoroutineContext().isActive) {
+            waitIfPaused()
+            val claimed = claimNextQueuedItem(fallbackAccount.email) ?: break
+            val (nextItem, queueRemaining) = claimed
+            val opId = "upl_${nextItem.id.take(8)}"
+            LumenLogger.d("UploadEngine", opId = opId) {
+                "Worker #$workerIndex picked item file='${nextItem.fileName}' size=${nextItem.fileSize}B queueRemaining=$queueRemaining"
+            }
+
+            if (!awaitUploadConditions(workerIndex, opId, nextItem.isManualTrigger)) break
+
+            val itemAccountEmail = nextItem.accountEmail ?: fallbackAccount.email
+            val itemAccount = accountRepository?.accounts?.value?.find { it.email.equals(itemAccountEmail, ignoreCase = true) }
+                ?: fallbackAccount.takeIf { it.email.equals(itemAccountEmail, ignoreCase = true) }
+            if (itemAccount == null) {
+                updateItemError(nextItem.id, "Account $itemAccountEmail is no longer signed in")
+                MediaFileReader.cleanupStagedFile(context, File(nextItem.filePath))
+                continue
+            }
+
+            val tokenProvider: suspend () -> String = { authClient.getBearerToken(itemAccount) }
+            try {
+                uploadSingleItem(nextItem, tokenProvider, nextItem.storageSaver, nextItem.useQuota, itemAccountEmail, opId, workerIndex)
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                LumenLogger.log(
+                    level = LogLevel.ERROR,
+                    tag = "UploadEngine",
+                    opId = opId,
+                    tr = e,
+                    fileName = nextItem.fileName,
+                    userMessage = "Unhandled error on item for account ${LumenLogger.redact(itemAccountEmail)}"
+                ) { "Unhandled error on item for account ${LumenLogger.redact(itemAccountEmail)}: ${e.message}" }
+                val errorMsg = if (e is AuthFailureException) {
+                    "Authentication failed for $itemAccountEmail: ${e.message}"
+                } else {
+                    "Upload failed: ${e.message}"
+                }
+                updateItemError(nextItem.id, errorMsg)
+            }
+        }
+    }
+
+    private fun claimNextQueuedItem(fallbackAccountEmail: String): Pair<UploadItem, Int>? = synchronized(_queue) {
+        val item = _queue.value.firstOrNull {
+            it.status == UploadStatus.QUEUED && getAccountBlock(it.accountEmail ?: fallbackAccountEmail) == null
+        } ?: return@synchronized null
+        _queue.value = _queue.value.map {
+            if (it.id == item.id) it.copy(status = UploadStatus.HASHING) else it
+        }
+        _currentUploadingItem.value = getActiveUploadingItem()
+        val remaining = _queue.value.count { it.status == UploadStatus.QUEUED }
+        item to remaining
+    }
+
+    private suspend fun awaitUploadConditions(
+        workerIndex: Int,
+        opId: String,
+        isManualTrigger: Boolean
+    ): Boolean {
+        var lastLoggedNotice: String? = null
+        while (currentCoroutineContext().isActive) {
+            waitIfPaused()
+            val settings = settingsRepository.settings.value
+            val blockReason = BackupPolicyEvaluator.evaluate(
+                settings = settings,
+                snapshot = DeviceConditions.snapshot(context).copy(
+                    isInternetAvailable = isInternetAvailable()
+                ),
+                isManualTrigger = isManualTrigger
+            )
+            if (blockReason != null) {
+                val notice = blockReason.toDisplayMessage(context)
+                _conditionNotice.value = notice
+                if (lastLoggedNotice != notice) {
+                    LumenLogger.w("UploadEngine", opId = opId) {
+                        "Worker #$workerIndex waiting: $notice"
+                    }
+                    lastLoggedNotice = notice
+                }
+                delay(2000)
+                continue
+            }
+            if (lastLoggedNotice != null) {
+                LumenLogger.i("UploadEngine", opId = opId) {
+                    "Worker #$workerIndex: Device constraints satisfied, proceeding"
+                }
+            }
+            _conditionNotice.value = null
+            return true
+        }
+        return false
     }
 
     private suspend fun uploadSingleItem(
@@ -938,699 +988,496 @@ class UploadRepository(
         }
         updateItemStatus(item.id, UploadStatus.HASHING)
 
+        val file = resolveReadableFileForUpload(item, overallStartTime, opId) ?: return
+        val albumMatchPath = item.originalFilePath ?: item.filePath
+
+        try {
+            val nonMediaKind = com.reiux.lumen.util.MediaFileFormatValidator.detectNonMediaKind(file)
+            if (nonMediaKind != null) {
+                LumenLogger.w("UploadEngine", opId = opId) {
+                    "Skipping non-media file '${item.fileName}' detected as $nonMediaKind"
+                }
+                updateItemError(item.id, "Unsupported file (appears to be a $nonMediaKind, not a photo or video)")
+                return
+            }
+            val sha1Result = computeSha1OrFail(item, file, opId) ?: return
+            waitIfPaused()
+            if (trySkipViaDedup(item, file, sha1Result, tokenProvider, accountEmail, albumMatchPath, overallStartTime, opId)) {
+                return
+            }
+            transferAndCommitWithRetry(
+                item = item,
+                file = file,
+                sha1Result = sha1Result,
+                tokenProvider = tokenProvider,
+                storageSaver = storageSaver,
+                useQuota = useQuota,
+                accountEmail = accountEmail,
+                albumMatchPath = albumMatchPath,
+                overallStartTime = overallStartTime,
+                opId = opId
+            )
+        } finally {
+            cleanupItemSourceIfTerminal(item, file)
+        }
+    }
+
+    private suspend fun resolveReadableFileForUpload(item: UploadItem, overallStartTime: Long, opId: String): File? {
         // Retry reading the file up to 4 times (1s interval) to allow camera/writers to flush
         var file: File? = null
         for (attempt in 1..4) {
             file = MediaFileReader.getReadableFile(context, item.filePath, item.fileName)
-            if (file != null && file.exists() && file.length() > 0) {
-                break
-            }
+            if (file != null && file.exists() && file.length() > 0) return file
             if (attempt < 4) {
-                LumenLogger.d("UploadEngine", opId = opId) {
-                    "File not ready, waiting for write flush (attempt $attempt/4)..."
-                }
+                LumenLogger.d("UploadEngine", opId = opId) { "File not ready, waiting for write flush (attempt $attempt/4)..." }
                 delay(1000)
             }
         }
-
-        if (file == null || !file.exists() || file.length() == 0L) {
-            val elapsed = System.currentTimeMillis() - overallStartTime
-            LumenLogger.log(
-                level = LogLevel.ERROR,
-                tag = "UploadEngine",
-                opId = opId,
-                fileName = item.fileName,
-                userMessage = "File cannot be read after 4 attempts (elapsedMs=$elapsed)"
-            ) {
-                "File cannot be read after 4 attempts: path=${item.filePath} elapsedMs=$elapsed"
-            }
-            updateItemError(item.id, "File cannot be read")
-            MediaFileReader.cleanupStagedFile(context, File(item.filePath))
-            if (file != null && file.absolutePath != item.filePath) {
-                MediaFileReader.cleanupStagedFile(context, file)
-            }
-            return
-        }
-
-        val albumMatchPath = item.originalFilePath ?: item.filePath
-        try {
-            // Step 1: Hashing
-            val hashStart = System.currentTimeMillis()
-            val sha1Result = try {
-                calculateSha1(file)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                val hashDuration = System.currentTimeMillis() - hashStart
-                LumenLogger.e("UploadEngine", opId = opId, tr = e) {
-                    "Hash calculation failed after ${hashDuration}ms: ${e.message}"
-                }
-                updateItemError(item.id, "Hash calculation failed: ${e.message}")
-                return
-            }
-            val hashDuration = System.currentTimeMillis() - hashStart
-            LumenLogger.d("UploadEngine", opId = opId) {
-                "Hashing complete algorithm=SHA-1 bytes=${file.length()} durationMs=$hashDuration sha1=${sha1Result.base64}"
-            }
-
-            waitIfPaused()
-
-            // Step 2: Local cache check (fast, zero network)
-            val cachedMediaKey = hashCache.get(accountEmail, sha1Result.base64, file.length())
-            if (!cachedMediaKey.isNullOrEmpty()) {
-                val totalMs = System.currentTimeMillis() - overallStartTime
-                LumenLogger.i("UploadEngine", opId = opId) {
-                    "Local cache HIT mediaKey=$cachedMediaKey reason=already_backed_up totalDurationMs=$totalMs. Skipping upload."
-                }
-
-                waitIfPaused()
-                handleAlbumAssignmentWithTokenRefresh(tokenProvider, accountEmail, albumMatchPath, item, cachedMediaKey, opId)
-
-                updateItemCompleted(item.id, cachedMediaKey, isSkipped = true)
-                return
-            }
-            LumenLogger.d("UploadEngine", opId = opId) { "Local cache MISS" }
-
-            waitIfPaused()
-
-            // Step 3: Remote Google Photos dedup check
-            updateItemStatus(item.id, UploadStatus.CHECKING)
-            LumenLogger.d("UploadEngine", opId = opId) { "Remote dedup check START sha1=${sha1Result.base64}" }
-
-            val bearerToken = try {
-                tokenProvider()
-            } catch (e: com.reiux.lumen.util.AuthFailureException) {
-                triggerAccountBlock(accountEmail, e.kind, e.rawDetail, e.retryAfterSec)
-                throw e
-            }
-
-            waitIfPaused()
-            val remoteCheckStart = System.currentTimeMillis()
-            val existingMediaKey = findRemoteMediaByHashWithRateLimit(
-                tokenProvider = tokenProvider,
-                bearerToken = bearerToken,
-                accountEmail = accountEmail,
-                sha1Bytes = sha1Result.bytes,
-                opId = opId,
-                onNetworkError = { e ->
-                    val remoteCheckDuration = System.currentTimeMillis() - remoteCheckStart
-                    LumenLogger.w("UploadEngine", opId = opId, tr = e) {
-                        "Remote dedup check network error durationMs=$remoteCheckDuration: ${e.message}"
-                    }
-                }
-            )
-            val remoteCheckDuration = System.currentTimeMillis() - remoteCheckStart
-            waitIfPaused()
-
-            if (!existingMediaKey.isNullOrEmpty()) {
-                val totalMs = System.currentTimeMillis() - overallStartTime
-                LumenLogger.i("UploadEngine", opId = opId) {
-                    "Remote dedup HIT in Google Photos cloud mediaKey=$existingMediaKey checkDurationMs=$remoteCheckDuration totalDurationMs=$totalMs. Skipping upload."
-                }
-
-                waitIfPaused()
-                handleAlbumAssignmentWithTokenRefresh(tokenProvider, accountEmail, albumMatchPath, item, existingMediaKey, opId)
-
-                hashCache.put(
-                    accountEmail = accountEmail,
-                    sha1B64 = sha1Result.base64,
-                    mediaKey = existingMediaKey,
-                    fileSize = file.length(),
-                    mtime = file.lastModified() / 1000
-                )
-                updateItemCompleted(item.id, existingMediaKey, isSkipped = true)
-                return
-            }
-            LumenLogger.d("UploadEngine", opId = opId) { "Remote dedup MISS checkDurationMs=$remoteCheckDuration" }
-
-            // Step 4 & 5: Upload transfer with retry logic (up to 3 attempts)
-            var currentAttempt = 0
-            val maxAttempts = 3
-            var lastError: Exception? = null
-            var tokenRefreshRetryUsed = false
-            var committedMediaKey: String? = null
-            var hadPriorCommitAttempt = false
-
-            while (currentAttempt < maxAttempts) {
-                currentAttempt++
-                try {
-                    val alreadyCommittedKey = committedMediaKey
-                    if (!alreadyCommittedKey.isNullOrEmpty()) {
-                        handleAlbumAssignmentWithTokenRefresh(tokenProvider, accountEmail, albumMatchPath, item, alreadyCommittedKey, opId)
-                        updateItemCompleted(item.id, alreadyCommittedKey, isSkipped = false)
-                        handlePostBackupDeletion(item, file, opId)
-                        val (_, milestoneTriggered) = settingsRepository.recordRealUploads(1)
-                        if (milestoneTriggered != null) {
-                            scope.launch(Dispatchers.Main) {
-                                com.reiux.lumen.util.EasterEggsManager.checkMilestoneToast(context, milestoneTriggered)
-                            }
-                        }
-                        return
-                    }
-
-                    val activeToken = tokenProvider()
-
-                    // Check if file was already registered by Google Photos before starting a full re-upload
-                    if (currentAttempt > 1 || hadPriorCommitAttempt) {
-                        LumenLogger.d("UploadEngine", opId = opId) {
-                            "Retrying upload attempt $currentAttempt/$maxAttempts. Checking if file was registered by server during previous commit..."
-                        }
-                        val retryCheckKey = try {
-                            photosClient.findRemoteMediaByHash(activeToken, sha1Result.bytes, opId)
-                        } catch (ce: CancellationException) {
-                            throw ce
-                        } catch (ae: com.reiux.lumen.util.AuthFailureException) {
-                            if (ae.kind == AuthFailureKind.TOKEN_EXPIRED) {
-                                authClient.invalidateCache(accountEmail)
-                                val refreshed = tokenProvider()
-                                try { photosClient.findRemoteMediaByHash(refreshed, sha1Result.bytes, opId) } catch (ce2: CancellationException) { throw ce2 } catch (_: Exception) { null }
-                            } else if (ae.kind == AuthFailureKind.SIGN_IN_REQUIRED || ae.kind == AuthFailureKind.ACCOUNT_RESTRICTED || ae.kind == AuthFailureKind.RATE_LIMITED) {
-                                triggerAccountBlock(accountEmail, ae.kind, ae.rawDetail, ae.retryAfterSec)
-                                throw ae
-                            } else null
-                        } catch (_: Exception) { null }
-
-                        if (!retryCheckKey.isNullOrEmpty()) {
-                            LumenLogger.i("UploadEngine", opId = opId) {
-                                "Ambiguous commit recovery HIT: File was registered by server mediaKey=$retryCheckKey. Skipping re-upload."
-                            }
-                            committedMediaKey = retryCheckKey
-                            hashCache.put(
-                                accountEmail = accountEmail,
-                                sha1B64 = sha1Result.base64,
-                                mediaKey = retryCheckKey,
-                                fileSize = file.length(),
-                                mtime = file.lastModified() / 1000
-                            )
-
-                            handleAlbumAssignmentWithTokenRefresh(tokenProvider, accountEmail, albumMatchPath, item, retryCheckKey, opId)
-
-                            updateItemCompleted(item.id, retryCheckKey, isSkipped = false)
-                            handlePostBackupDeletion(item, file, opId)
-                            val (_, milestoneTriggered) = settingsRepository.recordRealUploads(1)
-                            if (milestoneTriggered != null) {
-                                scope.launch(Dispatchers.Main) {
-                                    com.reiux.lumen.util.EasterEggsManager.checkMilestoneToast(context, milestoneTriggered)
-                                }
-                            }
-                            return
-                        }
-                    }
-
-                    waitIfPaused()
-
-                    // Stage 4a: Acquire upload token
-                    updateItemStatus(item.id, UploadStatus.UPLOADING)
-                    LumenLogger.d("UploadEngine", opId = opId) {
-                        "Requesting upload token attempt=$currentAttempt/$maxAttempts size=${file.length()}B"
-                    }
-
-                    val uploadToken = photosClient.getUploadToken(activeToken, sha1Result.base64, file.length(), opId)
-                    LumenLogger.d("UploadEngine", opId = opId) { "Upload token acquired successfully" }
-
-                    // Stage 4b: Stream file bytes
-                    LumenLogger.i("UploadEngine", opId = opId) {
-                        "Streaming binary bytes (${file.length()} bytes)..."
-                    }
-
-                    var lastSentBytes = 0L
-                    var lastLoggedPercent = 0
-                    val streamStartTime = System.currentTimeMillis()
-
-                    val commitToken = photosClient.uploadFile(
-                        uploadToken = uploadToken,
-                        file = file,
-                        bearerToken = activeToken,
-                        opId = opId,
-                        isPaused = { pausedFlag.get() },
-                        tokenProvider = tokenProvider,
-                        onInvalidateToken = { authClient.invalidateCache(accountEmail) }
-                    ) { bytesSent, total ->
-                        val delta = bytesSent - lastSentBytes
-                        if (delta > 0) {
-                            speedTracker.addBytes(delta)
-                            lastSentBytes = bytesSent
-                            updateItemProgress(item.id, bytesSent)
-                        }
-
-                        val percent = if (total > 0) ((bytesSent * 100) / total).toInt() else 0
-                        if (percent >= lastLoggedPercent + 10 || (percent == 100 && lastLoggedPercent < 100)) {
-                            lastLoggedPercent = (percent / 10) * 10
-                            val elapsedSec = (System.currentTimeMillis() - streamStartTime).coerceAtLeast(1) / 1000.0
-                            val speedBps = if (elapsedSec > 0) (bytesSent / elapsedSec) else 0.0
-                            val speedStr = if (speedBps >= 1024 * 1024) {
-                                String.format(Locale.US, "%.1f MB/s", speedBps / (1024 * 1024))
-                            } else {
-                                String.format(Locale.US, "%.1f KB/s", speedBps / 1024)
-                            }
-                            LumenLogger.v("UploadEngine", opId = opId) {
-                                "Bytes streamed: $percent% ($bytesSent/$total bytes) speed=$speedStr elapsed=${String.format(Locale.US, "%.1fs", elapsedSec)}"
-                            }
-                        }
-                    }
-
-                    if (getAccountBlock(accountEmail) != null) return
-                    waitIfPaused()
-                    if (getAccountBlock(accountEmail) != null) return
-
-                    // Stage 5: Commit upload
-                    updateItemStatus(item.id, UploadStatus.COMMITTING)
-                    hadPriorCommitAttempt = true
-                    LumenLogger.d("UploadEngine", opId = opId) {
-                        "Commit request START fileName='${item.fileName}' storageSaver=$storageSaver useQuota=$useQuota"
-                    }
-
-                    val commitStart = System.currentTimeMillis()
-                    val timestampSec = file.lastModified() / 1000
-                    val commitBearerToken = try {
-                        tokenProvider()
-                    } catch (e: com.reiux.lumen.util.AuthFailureException) {
-                        if (e.kind == AuthFailureKind.SIGN_IN_REQUIRED ||
-                            e.kind == AuthFailureKind.ACCOUNT_RESTRICTED ||
-                            e.kind == AuthFailureKind.RATE_LIMITED
-                        ) {
-                            triggerAccountBlock(accountEmail, e.kind, e.rawDetail, e.retryAfterSec)
-                        }
-                        throw e
-                    }
-                    val mediaKey = photosClient.commitUpload(
-                        commitBearerToken,
-                        commitToken,
-                        item.fileName,
-                        sha1Result.bytes,
-                        timestampSec,
-                        storageSaver,
-                        useQuota,
-                        opId
-                    )
-                    val commitDuration = System.currentTimeMillis() - commitStart
-                    LumenLogger.d("UploadEngine", opId = opId) {
-                        "Commit response SUCCESS mediaKey=$mediaKey durationMs=$commitDuration"
-                    }
-
-                    // Stage 6: Cache uploaded mediaKey locally BEFORE album assignment so a transient
-                    // album error or TOKEN_EXPIRED cannot lose the confirmed mediaKey or re-upload bytes
-                    committedMediaKey = mediaKey
-                    hashCache.put(
-                        accountEmail = accountEmail,
-                        sha1B64 = sha1Result.base64,
-                        mediaKey = mediaKey,
-                        fileSize = file.length(),
-                        mtime = file.lastModified() / 1000
-                    )
-
-                    handleAlbumAssignmentWithTokenRefresh(tokenProvider, accountEmail, albumMatchPath, item, mediaKey, opId)
-
-                    val totalDuration = System.currentTimeMillis() - overallStartTime
-                    LumenLogger.i("UploadEngine", opId = opId) {
-                        "Upload SUCCESS mediaKey=$mediaKey totalDurationMs=$totalDuration attempts=$currentAttempt"
-                    }
-                    updateItemCompleted(item.id, mediaKey, isSkipped = false)
-                    handlePostBackupDeletion(item, file, opId)
-
-                    val (_, milestoneTriggered) = settingsRepository.recordRealUploads(1)
-                    if (milestoneTriggered != null) {
-                        scope.launch(Dispatchers.Main) {
-                            com.reiux.lumen.util.EasterEggsManager.checkMilestoneToast(context, milestoneTriggered)
-                        }
-                    }
-                    return // Success!
-
-                } catch (e: Exception) {
-                    if (e is CancellationException) throw e
-                    lastError = e
-
-                    if (committedMediaKey == null && shouldAttemptCommitRecovery(e, getItemStatus(item.id))) {
-                        LumenLogger.w("UploadEngine", opId = opId) {
-                            "Commit failed (${e.message}). Checking if Google Photos server committed the media..."
-                        }
-                        val postCommitKey = try {
-                            val freshToken = tokenProvider()
-                            photosClient.findRemoteMediaByHash(freshToken, sha1Result.bytes, opId)
-                        } catch (ce: CancellationException) {
-                            throw ce
-                        } catch (ae: com.reiux.lumen.util.AuthFailureException) {
-                            if (ae.kind == AuthFailureKind.TOKEN_EXPIRED) {
-                                authClient.invalidateCache(accountEmail)
-                                val refreshed = tokenProvider()
-                                try { photosClient.findRemoteMediaByHash(refreshed, sha1Result.bytes, opId) } catch (ce2: CancellationException) { throw ce2 } catch (_: Exception) { null }
-                            } else null
-                        } catch (_: Exception) { null }
-
-                        if (!postCommitKey.isNullOrEmpty()) {
-                            val totalMs = System.currentTimeMillis() - overallStartTime
-                            LumenLogger.i("UploadEngine", opId = opId) {
-                                "Ambiguous commit recovery SUCCESS: Server registered mediaKey=$postCommitKey despite network drop. Duration: ${totalMs}ms."
-                            }
-                            committedMediaKey = postCommitKey
-                            hashCache.put(
-                                accountEmail = accountEmail,
-                                sha1B64 = sha1Result.base64,
-                                mediaKey = postCommitKey,
-                                fileSize = file.length(),
-                                mtime = file.lastModified() / 1000
-                            )
-                            try {
-                                handleAlbumAssignmentWithTokenRefresh(tokenProvider, accountEmail, albumMatchPath, item, postCommitKey, opId)
-                                updateItemCompleted(item.id, postCommitKey, isSkipped = false)
-                                handlePostBackupDeletion(item, file, opId)
-                                val (_, milestoneTriggered) = settingsRepository.recordRealUploads(1)
-                                if (milestoneTriggered != null) {
-                                    scope.launch(Dispatchers.Main) {
-                                        com.reiux.lumen.util.EasterEggsManager.checkMilestoneToast(context, milestoneTriggered)
-                                    }
-                                }
-                                return
-                            } catch (albumErr: Exception) {
-                                if (albumErr is CancellationException) throw albumErr
-                                lastError = albumErr
-                                LumenLogger.w("UploadEngine", opId = opId, tr = albumErr) {
-                                    "Album assignment after commit recovery failed: ${albumErr.message}"
-                                }
-                            }
-                        }
-                    }
-
-                    val activeErr = lastError ?: e
-                    if (activeErr is com.reiux.lumen.util.AuthFailureException) {
-                        if (activeErr.kind == AuthFailureKind.TOKEN_EXPIRED) {
-                            LumenLogger.w("UploadEngine", opId = opId) { "Token expired. Invalidating cache and retrying..." }
-                            authClient.invalidateCache(accountEmail)
-                            if (!tokenRefreshRetryUsed) {
-                                tokenRefreshRetryUsed = true
-                                currentAttempt--
-                            }
-                        } else when (activeErr.kind) {
-                            AuthFailureKind.SIGN_IN_REQUIRED,
-                            AuthFailureKind.ACCOUNT_RESTRICTED,
-                            AuthFailureKind.RATE_LIMITED -> {
-                                triggerAccountBlock(accountEmail, activeErr.kind, activeErr.rawDetail, activeErr.retryAfterSec)
-                                throw activeErr
-                            }
-                            else -> {
-                                // TRANSIENT
-                            }
-                        }
-                    }
-
-                    if (activeErr.message?.contains("Target album no longer exists") == true) {
-                        break
-                    }
-
-                    if (currentAttempt < maxAttempts) {
-                        val backoffDelayMs = computeRetryDelayMs(currentAttempt)
-                        LumenLogger.w("UploadEngine", opId = opId, tr = activeErr) {
-                            "Upload attempt $currentAttempt/$maxAttempts failed: ${activeErr.message}. Retrying in ${backoffDelayMs}ms..."
-                        }
-                        delay(backoffDelayMs)
-                    } else {
-                        val totalDuration = System.currentTimeMillis() - overallStartTime
-                        LumenLogger.e("UploadEngine", opId = opId, tr = activeErr) {
-                            "Upload FAILED after $maxAttempts attempts totalDurationMs=$totalDuration reason=${activeErr.message}"
-                        }
-                    }
-                }
-            }
-
-            // If we exhausted all retry attempts
-            updateItemError(item.id, "Upload failed after $maxAttempts attempts: ${lastError?.message}")
-
-        } finally {
-            val finalStatus = getItemStatus(item.id)
-            val shouldCleanupItemSource = finalStatus == UploadStatus.COMPLETED ||
-                finalStatus == UploadStatus.SKIPPED
-            if (shouldCleanupItemSource) {
-                MediaFileReader.cleanupStagedFile(context, file)
-                if (file.absolutePath != item.filePath) {
-                    MediaFileReader.cleanupStagedFile(context, File(item.filePath))
-                }
-            } else if (finalStatus == null && file.absolutePath != item.filePath) {
-                MediaFileReader.cleanupStagedFile(context, file)
-            }
-        }
+        val elapsed = System.currentTimeMillis() - overallStartTime
+        LumenLogger.log(
+            level = LogLevel.ERROR,
+            tag = "UploadEngine",
+            opId = opId,
+            fileName = item.fileName,
+            userMessage = "File cannot be read after 4 attempts (elapsedMs=$elapsed)"
+        ) { "File cannot be read after 4 attempts: path=${item.filePath} elapsedMs=$elapsed" }
+        updateItemError(item.id, "File cannot be read")
+        MediaFileReader.cleanupStagedFile(context, File(item.filePath))
+        if (file != null && file.absolutePath != item.filePath) MediaFileReader.cleanupStagedFile(context, file)
+        return null
     }
 
-    private suspend fun handleAlbumAssignmentWithTokenRefresh(
+    private suspend fun computeSha1OrFail(item: UploadItem, file: File, opId: String): Sha1Result? {
+        val hashStart = System.currentTimeMillis()
+        val result = try {
+            calculateSha1(file)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            LumenLogger.e("UploadEngine", opId = opId, tr = e) {
+                "Hash calculation failed after ${System.currentTimeMillis() - hashStart}ms: ${e.message}"
+            }
+            updateItemError(item.id, "Hash calculation failed: ${e.message}")
+            return null
+        }
+        LumenLogger.d("UploadEngine", opId = opId) {
+            "Hashing complete algorithm=SHA-1 bytes=${file.length()} durationMs=${System.currentTimeMillis() - hashStart} sha1=${result.base64}"
+        }
+        return result
+    }
+
+    private suspend fun trySkipViaDedup(
+        item: UploadItem,
+        file: File,
+        sha1Result: Sha1Result,
         tokenProvider: suspend () -> String,
         accountEmail: String,
-        filePath: String,
-        item: UploadItem,
-        mediaKey: String,
-        opId: String? = null
-    ) {
-        val token = try {
+        albumMatchPath: String,
+        overallStartTime: Long,
+        opId: String
+    ): Boolean {
+        val cachedMediaKey = hashCache.get(accountEmail, sha1Result.base64, file.length())
+        if (!cachedMediaKey.isNullOrEmpty()) {
+            LumenLogger.i("UploadEngine", opId = opId) {
+                "Local cache HIT mediaKey=$cachedMediaKey reason=already_backed_up totalDurationMs=${System.currentTimeMillis() - overallStartTime}. Skipping upload."
+            }
+            waitIfPaused()
+            albumSyncCoordinator.handleAlbumAssignmentWithTokenRefresh(tokenProvider, accountEmail, albumMatchPath, item, cachedMediaKey, opId)
+            updateItemCompleted(item.id, cachedMediaKey, isSkipped = true)
+            return true
+        }
+        LumenLogger.d("UploadEngine", opId = opId) { "Local cache MISS" }
+
+        waitIfPaused()
+        updateItemStatus(item.id, UploadStatus.CHECKING)
+        LumenLogger.d("UploadEngine", opId = opId) { "Remote dedup check START sha1=${sha1Result.base64}" }
+
+        val bearerToken = try {
             tokenProvider()
-        } catch (e: com.reiux.lumen.util.AuthFailureException) {
+        } catch (e: AuthFailureException) {
             triggerAccountBlock(accountEmail, e.kind, e.rawDetail, e.retryAfterSec)
             throw e
         }
 
-        try {
-            handleAlbumAssignment(token, accountEmail, filePath, item, mediaKey, opId)
-        } catch (e: com.reiux.lumen.util.AuthFailureException) {
-            when (e.kind) {
-                AuthFailureKind.TOKEN_EXPIRED -> {
-                    LumenLogger.w("UploadEngine", opId = opId) { "Token expired during album assignment. Refreshing and retrying..." }
-                    authClient.invalidateCache(accountEmail)
-                    val freshToken = try {
-                        tokenProvider()
-                    } catch (refreshErr: com.reiux.lumen.util.AuthFailureException) {
-                        triggerAccountBlock(accountEmail, refreshErr.kind, refreshErr.rawDetail, refreshErr.retryAfterSec)
-                        throw refreshErr
+        waitIfPaused()
+        val remoteCheckStart = System.currentTimeMillis()
+        val existingMediaKey = findRemoteMediaByHashWithRateLimit(
+            tokenProvider = tokenProvider,
+            bearerToken = bearerToken,
+            accountEmail = accountEmail,
+            sha1Bytes = sha1Result.bytes,
+            opId = opId,
+            onNetworkError = { e ->
+                LumenLogger.w("UploadEngine", opId = opId, tr = e) {
+                    "Remote dedup check network error durationMs=${System.currentTimeMillis() - remoteCheckStart}: ${e.message}"
+                }
+            }
+        )
+        val remoteCheckDuration = System.currentTimeMillis() - remoteCheckStart
+        waitIfPaused()
+
+        if (!existingMediaKey.isNullOrEmpty()) {
+            LumenLogger.i("UploadEngine", opId = opId) {
+                "Remote dedup HIT in Google Photos cloud mediaKey=$existingMediaKey checkDurationMs=$remoteCheckDuration totalDurationMs=${System.currentTimeMillis() - overallStartTime}. Skipping upload."
+            }
+            waitIfPaused()
+            albumSyncCoordinator.handleAlbumAssignmentWithTokenRefresh(tokenProvider, accountEmail, albumMatchPath, item, existingMediaKey, opId)
+            cacheMediaKey(accountEmail, sha1Result.base64, existingMediaKey, file, sourceKind = "DEDUP_REMOTE")
+            updateItemCompleted(item.id, existingMediaKey, isSkipped = true)
+            return true
+        }
+        LumenLogger.d("UploadEngine", opId = opId) { "Remote dedup MISS checkDurationMs=$remoteCheckDuration" }
+        return false
+    }
+
+    private suspend fun transferAndCommitWithRetry(
+        item: UploadItem,
+        file: File,
+        sha1Result: Sha1Result,
+        tokenProvider: suspend () -> String,
+        storageSaver: Boolean,
+        useQuota: Boolean,
+        accountEmail: String,
+        albumMatchPath: String,
+        overallStartTime: Long,
+        opId: String
+    ) {
+        var currentAttempt = 0
+        val maxAttempts = 3
+        var lastError: Exception? = null
+        var tokenRefreshRetryUsed = false
+        var committedMediaKey: String? = null
+        var hadPriorCommitAttempt = false
+
+        while (currentAttempt < maxAttempts) {
+            currentAttempt++
+            try {
+                val alreadyCommittedKey = committedMediaKey
+                if (!alreadyCommittedKey.isNullOrEmpty()) {
+                    finalizeCommittedUpload(item, file, alreadyCommittedKey, tokenProvider, accountEmail, albumMatchPath, opId)
+                    return
+                }
+
+                val activeToken = tokenProvider()
+                // Check if file was already registered by Google Photos before starting a full re-upload
+                if (currentAttempt > 1 || hadPriorCommitAttempt) {
+                    val retryCheckKey = checkRemoteMediaAfterPriorAttempt(activeToken, tokenProvider, accountEmail, sha1Result.bytes, currentAttempt, maxAttempts, opId)
+                    if (!retryCheckKey.isNullOrEmpty()) {
+                        LumenLogger.i("UploadEngine", opId = opId) {
+                            "Ambiguous commit recovery HIT: File was registered by server mediaKey=$retryCheckKey. Skipping re-upload."
+                        }
+                        committedMediaKey = retryCheckKey
+                        cacheMediaKey(accountEmail, sha1Result.base64, retryCheckKey, file)
+                        finalizeCommittedUpload(item, file, retryCheckKey, tokenProvider, accountEmail, albumMatchPath, opId)
+                        return
                     }
-                    handleAlbumAssignment(freshToken, accountEmail, filePath, item, mediaKey, opId)
                 }
-                AuthFailureKind.SIGN_IN_REQUIRED,
-                AuthFailureKind.ACCOUNT_RESTRICTED,
-                AuthFailureKind.RATE_LIMITED -> {
-                    triggerAccountBlock(accountEmail, e.kind, e.rawDetail, e.retryAfterSec)
-                    throw e
+
+                waitIfPaused()
+                val mediaKey = streamAndCommitOnce(
+                    item = item,
+                    file = file,
+                    sha1Result = sha1Result,
+                    activeToken = activeToken,
+                    tokenProvider = tokenProvider,
+                    storageSaver = storageSaver,
+                    useQuota = useQuota,
+                    accountEmail = accountEmail,
+                    attempt = currentAttempt,
+                    maxAttempts = maxAttempts,
+                    opId = opId,
+                    onCommitStarted = { hadPriorCommitAttempt = true }
+                ) ?: return
+
+                // Stage 6: Cache uploaded mediaKey locally BEFORE album assignment so a transient
+                // album error or TOKEN_EXPIRED cannot lose the confirmed mediaKey or re-upload bytes
+                committedMediaKey = mediaKey
+                cacheMediaKey(accountEmail, sha1Result.base64, mediaKey, file)
+                finalizeCommittedUpload(item, file, mediaKey, tokenProvider, accountEmail, albumMatchPath, opId)
+                LumenLogger.i("UploadEngine", opId = opId) {
+                    "Upload SUCCESS mediaKey=$mediaKey totalDurationMs=${System.currentTimeMillis() - overallStartTime} attempts=$currentAttempt"
                 }
-                else -> throw e
+                return
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                lastError = e
+
+                if (committedMediaKey == null && shouldAttemptCommitRecovery(e, getItemStatus(item.id))) {
+                    val recovered = tryRecoverPostCommitFailure(
+                        item, file, sha1Result, tokenProvider, accountEmail, albumMatchPath, overallStartTime, opId, e
+                    )
+                    if (recovered.completed) return
+                    if (recovered.committedKey != null) committedMediaKey = recovered.committedKey
+                    if (recovered.albumError != null) lastError = recovered.albumError
+                }
+
+                val activeErr = lastError ?: e
+                if (activeErr is AuthFailureException) {
+                    if (activeErr.kind == AuthFailureKind.TOKEN_EXPIRED) {
+                        LumenLogger.w("UploadEngine", opId = opId) { "Token expired. Invalidating cache and retrying..." }
+                        authClient.invalidateCache(accountEmail)
+                        if (!tokenRefreshRetryUsed) {
+                            tokenRefreshRetryUsed = true
+                            currentAttempt--
+                        }
+                    } else if (activeErr.kind == AuthFailureKind.SIGN_IN_REQUIRED ||
+                        activeErr.kind == AuthFailureKind.ACCOUNT_RESTRICTED ||
+                        activeErr.kind == AuthFailureKind.RATE_LIMITED
+                    ) {
+                        triggerAccountBlock(accountEmail, activeErr.kind, activeErr.rawDetail, activeErr.retryAfterSec)
+                        throw activeErr
+                    }
+                }
+
+                if (activeErr is com.reiux.lumen.util.MediaRejectedException) {
+                    LumenLogger.e("UploadEngine", opId = opId) {
+                        "Upload rejected permanently by server (no retry): ${activeErr.message}"
+                    }
+                    updateItemError(item.id, activeErr.message ?: "Unsupported or corrupted media file")
+                    return
+                }
+                if (activeErr.message?.contains("Target album no longer exists") == true) break
+
+                if (currentAttempt < maxAttempts) {
+                    val backoffDelayMs = computeRetryDelayMs(currentAttempt)
+                    LumenLogger.w("UploadEngine", opId = opId, tr = activeErr) {
+                        "Upload attempt $currentAttempt/$maxAttempts failed: ${activeErr.message}. Retrying in ${backoffDelayMs}ms..."
+                    }
+                    delay(backoffDelayMs)
+                } else {
+                    LumenLogger.e("UploadEngine", opId = opId, tr = activeErr) {
+                        "Upload FAILED after $maxAttempts attempts totalDurationMs=${System.currentTimeMillis() - overallStartTime} reason=${activeErr.message}"
+                    }
+                }
+            }
+        }
+        updateItemError(item.id, "Upload failed after $maxAttempts attempts: ${lastError?.message}")
+    }
+
+    private suspend fun checkRemoteMediaAfterPriorAttempt(
+        activeToken: String,
+        tokenProvider: suspend () -> String,
+        accountEmail: String,
+        sha1Bytes: ByteArray,
+        currentAttempt: Int,
+        maxAttempts: Int,
+        opId: String
+    ): String? {
+        LumenLogger.d("UploadEngine", opId = opId) {
+            "Retrying upload attempt $currentAttempt/$maxAttempts. Checking if file was registered by server during previous commit..."
+        }
+        return try {
+            photosClient.findRemoteMediaByHash(activeToken, sha1Bytes, opId)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (ae: AuthFailureException) {
+            if (ae.kind == AuthFailureKind.TOKEN_EXPIRED) {
+                authClient.invalidateCache(accountEmail)
+                val refreshed = tokenProvider()
+                try { photosClient.findRemoteMediaByHash(refreshed, sha1Bytes, opId) } catch (ce2: CancellationException) { throw ce2 } catch (_: Exception) { null }
+            } else if (ae.kind == AuthFailureKind.SIGN_IN_REQUIRED ||
+                ae.kind == AuthFailureKind.ACCOUNT_RESTRICTED ||
+                ae.kind == AuthFailureKind.RATE_LIMITED
+            ) {
+                triggerAccountBlock(accountEmail, ae.kind, ae.rawDetail, ae.retryAfterSec)
+                throw ae
+            } else null
+        } catch (_: Exception) { null }
+    }
+
+    private suspend fun streamAndCommitOnce(
+        item: UploadItem,
+        file: File,
+        sha1Result: Sha1Result,
+        activeToken: String,
+        tokenProvider: suspend () -> String,
+        storageSaver: Boolean,
+        useQuota: Boolean,
+        accountEmail: String,
+        attempt: Int,
+        maxAttempts: Int,
+        opId: String,
+        onCommitStarted: () -> Unit
+    ): String? {
+        updateItemStatus(item.id, UploadStatus.UPLOADING)
+        LumenLogger.d("UploadEngine", opId = opId) {
+            "Requesting upload token attempt=$attempt/$maxAttempts size=${file.length()}B"
+        }
+        val uploadToken = photosClient.getUploadToken(activeToken, sha1Result.base64, file.length(), opId)
+        LumenLogger.d("UploadEngine", opId = opId) { "Upload token acquired successfully" }
+        LumenLogger.i("UploadEngine", opId = opId) { "Streaming binary bytes (${file.length()} bytes)..." }
+
+        var lastSentBytes = 0L
+        var lastLoggedPercent = 0
+        val streamStartTime = System.currentTimeMillis()
+        val commitToken = photosClient.uploadFile(
+            uploadToken = uploadToken,
+            file = file,
+            bearerToken = activeToken,
+            opId = opId,
+            isPaused = { pausedFlag.get() },
+            tokenProvider = tokenProvider,
+            onInvalidateToken = { authClient.invalidateCache(accountEmail) }
+        ) { bytesSent, total ->
+            val delta = bytesSent - lastSentBytes
+            if (delta > 0) {
+                speedTracker.addBytes(delta)
+                lastSentBytes = bytesSent
+                updateItemProgress(item.id, bytesSent)
+            }
+            val percent = if (total > 0) ((bytesSent * 100) / total).toInt() else 0
+            if (percent >= lastLoggedPercent + 10 || (percent == 100 && lastLoggedPercent < 100)) {
+                lastLoggedPercent = (percent / 10) * 10
+                val elapsedSec = (System.currentTimeMillis() - streamStartTime).coerceAtLeast(1) / 1000.0
+                val speedBps = if (elapsedSec > 0) (bytesSent / elapsedSec) else 0.0
+                val speedStr = if (speedBps >= 1024 * 1024) {
+                    String.format(Locale.US, "%.1f MB/s", speedBps / (1024 * 1024))
+                } else {
+                    String.format(Locale.US, "%.1f KB/s", speedBps / 1024)
+                }
+                LumenLogger.v("UploadEngine", opId = opId) {
+                    "Bytes streamed: $percent% ($bytesSent/$total bytes) speed=$speedStr elapsed=${String.format(Locale.US, "%.1fs", elapsedSec)}"
+                }
+            }
+        }
+
+        if (getAccountBlock(accountEmail) != null) return null
+        waitIfPaused()
+        if (getAccountBlock(accountEmail) != null) return null
+
+        updateItemStatus(item.id, UploadStatus.COMMITTING)
+        onCommitStarted()
+        LumenLogger.d("UploadEngine", opId = opId) {
+            "Commit request START fileName='${item.fileName}' storageSaver=$storageSaver useQuota=$useQuota"
+        }
+
+        val commitStart = System.currentTimeMillis()
+        val commitBearerToken = try {
+            tokenProvider()
+        } catch (e: AuthFailureException) {
+            if (e.kind == AuthFailureKind.SIGN_IN_REQUIRED ||
+                e.kind == AuthFailureKind.ACCOUNT_RESTRICTED ||
+                e.kind == AuthFailureKind.RATE_LIMITED
+            ) {
+                triggerAccountBlock(accountEmail, e.kind, e.rawDetail, e.retryAfterSec)
+            }
+            throw e
+        }
+        val mediaKey = photosClient.commitUpload(
+            commitBearerToken,
+            commitToken,
+            item.fileName,
+            sha1Result.bytes,
+            file.lastModified() / 1000,
+            storageSaver,
+            useQuota,
+            opId
+        )
+        LumenLogger.d("UploadEngine", opId = opId) {
+            "Commit response SUCCESS mediaKey=$mediaKey durationMs=${System.currentTimeMillis() - commitStart}"
+        }
+        return mediaKey
+    }
+
+    private data class PostCommitRecoveryResult(
+        val completed: Boolean,
+        val committedKey: String? = null,
+        val albumError: Exception? = null
+    )
+
+    private suspend fun tryRecoverPostCommitFailure(
+        item: UploadItem,
+        file: File,
+        sha1Result: Sha1Result,
+        tokenProvider: suspend () -> String,
+        accountEmail: String,
+        albumMatchPath: String,
+        overallStartTime: Long,
+        opId: String,
+        cause: Exception
+    ): PostCommitRecoveryResult {
+        LumenLogger.w("UploadEngine", opId = opId) {
+            "Commit failed (${cause.message}). Checking if Google Photos server committed the media..."
+        }
+        val postCommitKey = try {
+            val freshToken = tokenProvider()
+            photosClient.findRemoteMediaByHash(freshToken, sha1Result.bytes, opId)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (ae: AuthFailureException) {
+            if (ae.kind == AuthFailureKind.TOKEN_EXPIRED) {
+                authClient.invalidateCache(accountEmail)
+                val refreshed = tokenProvider()
+                try { photosClient.findRemoteMediaByHash(refreshed, sha1Result.bytes, opId) } catch (ce2: CancellationException) { throw ce2 } catch (_: Exception) { null }
+            } else null
+        } catch (_: Exception) { null }
+
+        if (postCommitKey.isNullOrEmpty()) return PostCommitRecoveryResult(completed = false)
+
+        LumenLogger.i("UploadEngine", opId = opId) {
+            "Ambiguous commit recovery SUCCESS: Server registered mediaKey=$postCommitKey despite network drop. Duration: ${System.currentTimeMillis() - overallStartTime}ms."
+        }
+        cacheMediaKey(accountEmail, sha1Result.base64, postCommitKey, file)
+        return try {
+            finalizeCommittedUpload(item, file, postCommitKey, tokenProvider, accountEmail, albumMatchPath, opId)
+            PostCommitRecoveryResult(completed = true, committedKey = postCommitKey)
+        } catch (albumErr: Exception) {
+            if (albumErr is CancellationException) throw albumErr
+            LumenLogger.w("UploadEngine", opId = opId, tr = albumErr) {
+                "Album assignment after commit recovery failed: ${albumErr.message}"
+            }
+            PostCommitRecoveryResult(completed = false, committedKey = postCommitKey, albumError = albumErr)
+        }
+    }
+
+    private suspend fun finalizeCommittedUpload(
+        item: UploadItem,
+        file: File,
+        mediaKey: String,
+        tokenProvider: suspend () -> String,
+        accountEmail: String,
+        albumMatchPath: String,
+        opId: String
+    ) {
+        albumSyncCoordinator.handleAlbumAssignmentWithTokenRefresh(tokenProvider, accountEmail, albumMatchPath, item, mediaKey, opId)
+        updateItemCompleted(item.id, mediaKey, isSkipped = false)
+        handlePostBackupDeletion(item, file, opId)
+        val (_, milestoneTriggered) = settingsRepository.recordRealUploads(1)
+        if (milestoneTriggered != null) {
+            scope.launch(Dispatchers.Main) {
+                EasterEggsManager.checkMilestoneToast(context, milestoneTriggered)
             }
         }
     }
 
-    private fun syncFolderKey(folder: BackupFolder): String {
-        return "${folder.accountEmail?.lowercase()?.trim().orEmpty()}:${SettingsRepository.normalizeFolderPath(folder.path)}"
+    private suspend fun cacheMediaKey(
+        accountEmail: String,
+        sha1B64: String,
+        mediaKey: String,
+        file: File,
+        sourceKind: String = "UPLOADED"
+    ) {
+        hashCache.put(
+            HashCacheEntry(
+                accountEmail = accountEmail,
+                sha1B64 = sha1B64,
+                mediaKey = mediaKey,
+                fileSize = file.length(),
+                mtime = file.lastModified() / 1000,
+                mediaType = FolderFilterMatcher.inferMediaType(file.name),
+                sourceKind = sourceKind
+            )
+        )
     }
 
-    fun syncFoldersToAlbums(targetFolders: List<BackupFolder>? = null) {
-        val candidates = (targetFolders ?: settingsRepository.getAllFolders().filter { it.enabled })
-            .filter { it.targetAlbumMode != AlbumTargetMode.NONE && !it.accountEmail.isNullOrBlank() }
-
-        synchronized(albumSyncJobLock) {
-            if (candidates.isEmpty()) {
-                if (albumSyncJob?.isActive != true) {
-                    _albumSyncState.value = AlbumSyncState.Done(0, 0, 0, 0)
-                }
-                return
-            }
-
-            if (!isInternetAvailable()) {
-                LumenLogger.w("AlbumSync") { "Cannot sync albums: no internet connection" }
-                return
-            }
-
-            for (c in candidates) {
-                pendingSyncFolders[syncFolderKey(c)] = c
-            }
-
-            if (albumSyncJob?.isActive == true) {
-                LumenLogger.d("AlbumSync") { "Album sync already in progress; queued ${candidates.size} folder(s) for sequential sync" }
-                return
-            }
-
-            lateinit var job: Job
-            job = scope.launch(start = CoroutineStart.LAZY) {
-                val opId = "als_${UUID.randomUUID().toString().take(8)}"
-                var totalMatched = 0
-                var totalAdded = 0
-                var totalNotInCloud = 0
-                var syncedFolderCount = 0
-
-                try {
-                    while (isActive) {
-                        val folder = synchronized(albumSyncJobLock) {
-                            val firstKey = pendingSyncFolders.keys.firstOrNull()
-                            if (firstKey != null) pendingSyncFolders.remove(firstKey) else null
-                        } ?: break
-
-                        coroutineContext.ensureActive()
-                        val accounts = accountRepository?.accounts?.value.orEmpty()
-                        val accountEmail = folder.accountEmail ?: continue
-                        val account = accounts.firstOrNull { it.email.equals(accountEmail, ignoreCase = true) } ?: continue
-                        if (getAccountBlock(account.email) != null) {
-                            LumenLogger.w("AlbumSync", opId = opId) { "Skipping folder '${folder.displayName}': account ${account.email} is blocked" }
-                            continue
-                        }
-
-                        val rawTitle = when (folder.targetAlbumMode) {
-                            AlbumTargetMode.AUTO_FOLDER_NAME -> folder.displayName
-                            AlbumTargetMode.CUSTOM_NAME -> folder.customAlbumName?.ifBlank { folder.displayName } ?: folder.displayName
-                            AlbumTargetMode.NONE -> continue
-                        }
-
-                        _albumSyncState.value = AlbumSyncState.Syncing(
-                            currentFolderName = folder.displayName,
-                            processedFiles = 0,
-                            totalFiles = 0,
-                            addedCount = totalAdded
-                        )
-
-                        var scanResult = com.reiux.lumen.util.ScanProgress(0, 0, folder.displayName)
-                        MediaFileReader.scanMediaFilesIncremental(context, listOf(folder.copy(enabled = true)))
-                            .collect { progress ->
-                                scanResult = progress
-                            }
-
-                        val filesToCheck = scanResult.scannedFiles
-                        if (filesToCheck.isEmpty()) {
-                            syncedFolderCount++
-                            continue
-                        }
-
-                        val tokenProvider: suspend () -> String = { authClient.getBearerToken(account) }
-                        val matchedKeys = LinkedHashSet<String>()
-
-                        filesToCheck.forEachIndexed { index, scanned ->
-                            coroutineContext.ensureActive()
-                            _albumSyncState.value = AlbumSyncState.Syncing(
-                                currentFolderName = folder.displayName,
-                                processedFiles = index + 1,
-                                totalFiles = filesToCheck.size,
-                                addedCount = totalAdded
-                            )
-
-                            val readable = MediaFileReader.getReadableFile(context, scanned.file.absolutePath, scanned.file.name)
-                            if (readable == null || !readable.exists() || readable.length() == 0L) {
-                                return@forEachIndexed
-                            }
-
-                            try {
-                                val sha1 = calculateSha1(readable)
-                                var mediaKey = hashCache.get(account.email, sha1.base64, readable.length())
-
-                                if (mediaKey.isNullOrEmpty()) {
-                                    val bearerToken = try {
-                                        tokenProvider()
-                                    } catch (e: com.reiux.lumen.util.AuthFailureException) {
-                                        triggerAccountBlock(account.email, e.kind, e.rawDetail, e.retryAfterSec)
-                                        throw e
-                                    }
-
-                                    mediaKey = findRemoteMediaByHashWithRateLimit(
-                                        tokenProvider = tokenProvider,
-                                        bearerToken = bearerToken,
-                                        accountEmail = account.email,
-                                        sha1Bytes = sha1.bytes,
-                                        opId = opId,
-                                        onNetworkError = { e ->
-                                            LumenLogger.log(
-                                                level = LogLevel.WARN,
-                                                tag = "AlbumSync",
-                                                opId = opId,
-                                                fileName = scanned.file.name,
-                                                userMessage = "Remote lookup failed during album sync: ${e.message}"
-                                            ) {
-                                                "Remote lookup failed for '${scanned.file.name}': ${e.message}"
-                                            }
-                                        }
-                                    )
-
-                                    if (!mediaKey.isNullOrEmpty()) {
-                                        hashCache.put(
-                                            accountEmail = account.email,
-                                            sha1B64 = sha1.base64,
-                                            mediaKey = mediaKey,
-                                            fileSize = readable.length(),
-                                            mtime = readable.lastModified() / 1000
-                                        )
-                                    }
-                                }
-
-                                if (!mediaKey.isNullOrEmpty()) {
-                                    matchedKeys.add(mediaKey)
-                                    totalMatched++
-                                } else {
-                                    totalNotInCloud++
-                                }
-                            } catch (e: Exception) {
-                                if (e is CancellationException) throw e
-                                if (e is com.reiux.lumen.util.AuthFailureException &&
-                                    (e.kind == AuthFailureKind.SIGN_IN_REQUIRED ||
-                                        e.kind == AuthFailureKind.ACCOUNT_RESTRICTED ||
-                                        e.kind == AuthFailureKind.RATE_LIMITED)
-                                ) {
-                                    throw e
-                                }
-                                LumenLogger.log(
-                                    level = LogLevel.WARN,
-                                    tag = "AlbumSync",
-                                    opId = opId,
-                                    fileName = scanned.file.name,
-                                    userMessage = "Error checking item during album sync: ${e.message}"
-                                ) {
-                                    "Error checking '${scanned.file.name}': ${e.message}"
-                                }
-                            } finally {
-                                MediaFileReader.cleanupStagedFile(context, readable)
-                            }
-                        }
-
-                        if (matchedKeys.isNotEmpty()) {
-                            batchAssignMediaKeysToAlbum(
-                                tokenProvider = tokenProvider,
-                                accountEmail = account.email,
-                                rawTitle = rawTitle,
-                                customNickname = folder.customAlbumNickname,
-                                mediaKeys = matchedKeys.toList(),
-                                opId = opId,
-                                onBatchAdded = { delta ->
-                                    totalAdded += delta
-                                    _albumSyncState.value = AlbumSyncState.Syncing(
-                                        currentFolderName = folder.displayName,
-                                        processedFiles = filesToCheck.size,
-                                        totalFiles = filesToCheck.size,
-                                        addedCount = totalAdded
-                                    )
-                                }
-                            )
-                        }
-                        syncedFolderCount++
-                    }
-
-                    LumenLogger.i("AlbumSync", opId = opId) {
-                        "Album sync complete: folders=$syncedFolderCount matched=$totalMatched added=$totalAdded notInCloud=$totalNotInCloud"
-                    }
-                    _albumSyncState.value = AlbumSyncState.Done(
-                        matchedCount = totalMatched,
-                        addedCount = totalAdded,
-                        notInCloudCount = totalNotInCloud,
-                        folderCount = syncedFolderCount
-                    )
-                } catch (e: CancellationException) {
-                    LumenLogger.i("AlbumSync", opId = opId) { "Album sync cancelled" }
-                    _albumSyncState.value = AlbumSyncState.Idle
-                } catch (e: Exception) {
-                    LumenLogger.e("AlbumSync", opId = opId, tr = e) { "Album sync failed: ${e.message}" }
-                    _albumSyncState.value = AlbumSyncState.Done(
-                        matchedCount = totalMatched,
-                        addedCount = totalAdded,
-                        notInCloudCount = totalNotInCloud,
-                        folderCount = syncedFolderCount
-                    )
-                } finally {
-                    synchronized(albumSyncJobLock) {
-                        if (albumSyncJob === job) {
-                            pendingSyncFolders.clear()
-                            albumSyncJob = null
-                        }
-                    }
-                }
-            }
-            albumSyncJob = job
-            job.start()
+    private fun cleanupItemSourceIfTerminal(item: UploadItem, file: File) {
+        val finalStatus = getItemStatus(item.id)
+        val shouldCleanupItemSource = finalStatus == UploadStatus.COMPLETED || finalStatus == UploadStatus.SKIPPED
+        if (shouldCleanupItemSource) {
+            MediaFileReader.cleanupStagedFile(context, file)
+            if (file.absolutePath != item.filePath) MediaFileReader.cleanupStagedFile(context, File(item.filePath))
+        } else if (finalStatus == null && file.absolutePath != item.filePath) {
+            MediaFileReader.cleanupStagedFile(context, file)
         }
     }
 
@@ -1649,41 +1496,12 @@ class UploadRepository(
             lastRemoteDedupTime = now + needed
             needed
         }
-        if (waitMs > 0) {
-            delay(waitMs)
-        }
+        if (waitMs > 0) delay(waitMs)
 
         return try {
             photosClient.findRemoteMediaByHash(bearerToken, sha1Bytes, opId)
-        } catch (e: com.reiux.lumen.util.AuthFailureException) {
-            if (e.kind == AuthFailureKind.TOKEN_EXPIRED) {
-                authClient.invalidateCache(accountEmail)
-                try {
-                    val freshToken = tokenProvider()
-                    photosClient.findRemoteMediaByHash(freshToken, sha1Bytes, opId)
-                } catch (retryErr: com.reiux.lumen.util.AuthFailureException) {
-                    if (retryErr.kind == AuthFailureKind.SIGN_IN_REQUIRED ||
-                        retryErr.kind == AuthFailureKind.ACCOUNT_RESTRICTED ||
-                        retryErr.kind == AuthFailureKind.RATE_LIMITED
-                    ) {
-                        triggerAccountBlock(accountEmail, retryErr.kind, retryErr.rawDetail, retryErr.retryAfterSec)
-                        throw retryErr
-                    }
-                    null
-                } catch (retryErr: Exception) {
-                    if (retryErr is CancellationException) throw retryErr
-                    onNetworkError(retryErr)
-                    null
-                }
-            } else if (e.kind == AuthFailureKind.SIGN_IN_REQUIRED ||
-                e.kind == AuthFailureKind.ACCOUNT_RESTRICTED ||
-                e.kind == AuthFailureKind.RATE_LIMITED
-            ) {
-                triggerAccountBlock(accountEmail, e.kind, e.rawDetail, e.retryAfterSec)
-                throw e
-            } else {
-                null
-            }
+        } catch (e: AuthFailureException) {
+            handleRemoteDedupAuthFailure(e, tokenProvider, accountEmail, sha1Bytes, opId, onNetworkError)
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             onNetworkError(e)
@@ -1691,361 +1509,120 @@ class UploadRepository(
         }
     }
 
-    fun cancelAlbumSync() {
-        synchronized(albumSyncJobLock) {
-            pendingSyncFolders.clear()
-            albumSyncJob?.cancel()
-            albumSyncJob = null
-        }
-        _albumSyncState.value = AlbumSyncState.Idle
-    }
-
-    fun resetAlbumSyncState() {
-        if (_albumSyncState.value !is AlbumSyncState.Syncing) {
-            _albumSyncState.value = AlbumSyncState.Idle
-        }
-    }
-
-    private suspend fun <T> withTokenRefresh(
+    private suspend fun handleRemoteDedupAuthFailure(
+        error: AuthFailureException,
         tokenProvider: suspend () -> String,
         accountEmail: String,
-        opId: String? = null,
-        block: suspend (token: String) -> T
-    ): T {
-        val token = try {
-            tokenProvider()
-        } catch (e: com.reiux.lumen.util.AuthFailureException) {
-            triggerAccountBlock(accountEmail, e.kind, e.rawDetail, e.retryAfterSec)
-            throw e
-        }
-        return try {
-            block(token)
-        } catch (e: com.reiux.lumen.util.AuthFailureException) {
-            when (e.kind) {
-                AuthFailureKind.TOKEN_EXPIRED -> {
-                    authClient.invalidateCache(accountEmail)
-                    val freshToken = try {
-                        tokenProvider()
-                    } catch (refreshErr: com.reiux.lumen.util.AuthFailureException) {
-                        triggerAccountBlock(accountEmail, refreshErr.kind, refreshErr.rawDetail, refreshErr.retryAfterSec)
-                        throw refreshErr
-                    }
-                    block(freshToken)
+        sha1Bytes: ByteArray,
+        opId: String,
+        onNetworkError: (Exception) -> Unit
+    ): String? {
+        if (error.kind == AuthFailureKind.TOKEN_EXPIRED) {
+            authClient.invalidateCache(accountEmail)
+            return try {
+                photosClient.findRemoteMediaByHash(tokenProvider(), sha1Bytes, opId)
+            } catch (retryErr: AuthFailureException) {
+                if (retryErr.kind == AuthFailureKind.SIGN_IN_REQUIRED ||
+                    retryErr.kind == AuthFailureKind.ACCOUNT_RESTRICTED ||
+                    retryErr.kind == AuthFailureKind.RATE_LIMITED
+                ) {
+                    triggerAccountBlock(accountEmail, retryErr.kind, retryErr.rawDetail, retryErr.retryAfterSec)
+                    throw retryErr
                 }
-                AuthFailureKind.SIGN_IN_REQUIRED,
-                AuthFailureKind.ACCOUNT_RESTRICTED,
-                AuthFailureKind.RATE_LIMITED -> {
-                    triggerAccountBlock(accountEmail, e.kind, e.rawDetail, e.retryAfterSec)
-                    throw e
-                }
-                else -> throw e
+                null
+            } catch (retryErr: Exception) {
+                if (retryErr is CancellationException) throw retryErr
+                onNetworkError(retryErr)
+                null
             }
         }
+        if (error.kind == AuthFailureKind.SIGN_IN_REQUIRED ||
+            error.kind == AuthFailureKind.ACCOUNT_RESTRICTED ||
+            error.kind == AuthFailureKind.RATE_LIMITED
+        ) {
+            triggerAccountBlock(accountEmail, error.kind, error.rawDetail, error.retryAfterSec)
+            throw error
+        }
+        return null
     }
 
-    private suspend fun batchAssignMediaKeysToAlbum(
-        tokenProvider: suspend () -> String,
+    private fun stopPendingItemsForMissingAlbum(accountEmail: String, rawTitle: String) {
+        val stoppedIds = mutableListOf<String>()
+        val matchesActiveOverride = isMissingAlbumMatchingActiveOverride(accountEmail, rawTitle)
+        synchronized(_queue) {
+            val folders = settingsRepository.getFoldersForAccount(accountEmail)
+            _queue.value = _queue.value.map { qItem ->
+                if (shouldStopQueuedItemForMissingAlbum(qItem, accountEmail, rawTitle, matchesActiveOverride, folders)) {
+                    stoppedIds.add(qItem.id)
+                    qItem.copy(status = UploadStatus.STOPPED, error = "Album not found in Google Photos")
+                } else qItem
+            }
+        }
+        if (stoppedIds.isNotEmpty()) syncPendingItemsToDb(stoppedIds)
+    }
+
+    private fun isMissingAlbumMatchingActiveOverride(accountEmail: String, rawTitle: String): Boolean {
+        val activeOverride = settingsRepository.settings.value.activeAlbumOverride?.takeIf { it.isActive() } ?: return false
+        val emailOk = activeOverride.accountEmail.isNullOrBlank() ||
+            activeOverride.accountEmail.equals(accountEmail, ignoreCase = true)
+        return emailOk && activeOverride.albumTitle.equals(rawTitle, ignoreCase = true)
+    }
+
+    private fun shouldStopQueuedItemForMissingAlbum(
+        qItem: UploadItem,
         accountEmail: String,
         rawTitle: String,
-        customNickname: String?,
-        mediaKeys: List<String>,
-        opId: String? = null,
-        onBatchAdded: ((Int) -> Unit)? = null
-    ): Int {
-        if (mediaKeys.isEmpty()) return 0
-        val albumTitleOrKey = photosClient.resolveAlbumInput(rawTitle)
-        if (albumTitleOrKey.isBlank()) return 0
-
-        val keyRegex = Regex("AF1Qip[A-Za-z0-9_-]+")
-        var addedCount = 0
-
-        fun handleMissingAlbumIf404(e: Exception) {
-            val msg = e.message ?: ""
-            if (msg.contains("404") || msg.contains("Requested entity was not found") || msg.contains("NOT_FOUND")) {
-                LumenLogger.e("AlbumSync", opId = opId) { "Target album no longer exists in Google Photos!" }
-                if (rawTitle.isNotBlank()) {
-                    settingsRepository.markAlbumMissing(accountEmail, rawTitle)
-                }
-                throw IOException("Target album no longer exists in Google Photos")
-            }
+        matchesActiveOverride: Boolean,
+        folders: List<BackupFolder>
+    ): Boolean {
+        if (qItem.status != UploadStatus.QUEUED) return false
+        if (!(qItem.accountEmail ?: accountEmail).equals(accountEmail, ignoreCase = true)) return false
+        if (qItem.customAlbumName == rawTitle || qItem.customAlbumNickname == rawTitle) return true
+        if (qItem.targetAlbumMode != AlbumTargetMode.NONE) return false
+        if (matchesActiveOverride) return true
+        val checkPath = qItem.originalFilePath ?: qItem.filePath
+        return folders.any { f ->
+            val matchesName = f.customAlbumName == rawTitle ||
+                f.customAlbumNickname == rawTitle ||
+                (f.targetAlbumMode == AlbumTargetMode.AUTO_FOLDER_NAME && f.displayName == rawTitle)
+            f.enabled && matchesName && FolderWatcherManager.isPathMatchingFolder(checkPath, f)
         }
-
-        val resolvedAlbumKey: String
-        val remainingKeys: List<String>
-
-        if (albumTitleOrKey.startsWith("AF1Qip") || keyRegex.matches(albumTitleOrKey)) {
-            resolvedAlbumKey = albumTitleOrKey
-            remainingKeys = mediaKeys
-            if (customNickname != null) {
-                settingsRepository.saveAlbumMediaKey(accountEmail, customNickname, resolvedAlbumKey)
-            }
-        } else {
-            val lockKey = "${accountEmail.lowercase()}:${albumTitleOrKey.lowercase().trim()}"
-            val mutex = albumCreationLocks.computeIfAbsent(lockKey) { Mutex() }
-            var foundKey: String? = null
-            var createdNewWithFirst = false
-
-            mutex.withLock {
-                var saved = settingsRepository.getAlbumMediaKey(accountEmail, albumTitleOrKey)
-                if (saved != null && !saved.startsWith("AF1Qip") && !keyRegex.matches(saved)) {
-                    saved = null
-                }
-                if (saved.isNullOrEmpty()) {
-                    val existingAlbums = try {
-                        withTokenRefresh(tokenProvider, accountEmail, opId) { t ->
-                            photosClient.listAlbums(t, opId = opId)
-                        }
-                    } catch (ce: CancellationException) {
-                        throw ce
-                    } catch (ae: com.reiux.lumen.util.AuthFailureException) {
-                        if (ae.kind == AuthFailureKind.SIGN_IN_REQUIRED ||
-                            ae.kind == AuthFailureKind.ACCOUNT_RESTRICTED ||
-                            ae.kind == AuthFailureKind.RATE_LIMITED ||
-                            ae.kind == AuthFailureKind.TRANSIENT
-                        ) {
-                            throw ae
-                        }
-                        emptyList()
-                    } catch (ioe: IOException) {
-                        if (ioe.message?.contains("403") == true) emptyList() else throw ioe
-                    }
-                    val matched = existingAlbums.firstOrNull { it.title.equals(albumTitleOrKey, ignoreCase = true) }
-                    if (matched != null) {
-                        saved = matched.mediaKey
-                        settingsRepository.saveAlbumMediaKey(accountEmail, albumTitleOrKey, saved)
-                        if (!customNickname.isNullOrBlank()) {
-                            settingsRepository.saveAlbumMediaKey(accountEmail, customNickname, saved)
-                        }
-                    } else {
-                        val firstKey = mediaKeys.first()
-                        val createdKey = withTokenRefresh(tokenProvider, accountEmail, opId) { t ->
-                            photosClient.createAlbum(t, albumTitleOrKey, initialMediaKey = firstKey, opId = opId)
-                        }
-                        settingsRepository.saveAlbumMediaKey(accountEmail, albumTitleOrKey, createdKey)
-                        if (!customNickname.isNullOrBlank()) {
-                            settingsRepository.saveAlbumMediaKey(accountEmail, customNickname, createdKey)
-                        }
-                        saved = createdKey
-                        createdNewWithFirst = true
-                        addedCount += 1
-                        onBatchAdded?.invoke(1)
-                    }
-                }
-                foundKey = saved
-            }
-
-            resolvedAlbumKey = foundKey ?: return addedCount
-            remainingKeys = if (createdNewWithFirst) mediaKeys.drop(1) else mediaKeys
-        }
-
-        val batches = computeAlbumSyncBatches(remainingKeys)
-        for (batch in batches) {
-            try {
-                withTokenRefresh(tokenProvider, accountEmail, opId) { t ->
-                    photosClient.addMediaToAlbum(t, resolvedAlbumKey, batch, opId = opId)
-                }
-                addedCount += batch.size
-                onBatchAdded?.invoke(batch.size)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                handleMissingAlbumIf404(e)
-                throw e
-            }
-        }
-        return addedCount
     }
 
-    private suspend fun handleAlbumAssignment(
-        token: String,
-        accountEmail: String,
-        filePath: String,
-        item: UploadItem,
-        mediaKey: String,
-        opId: String? = null
-    ) {
-        var matchedFolderDisplayName: String? = null
-        val (albumMode, customName, customNickname) = if (item.targetAlbumMode != com.reiux.lumen.data.model.AlbumTargetMode.NONE) {
-            Triple(item.targetAlbumMode, item.customAlbumName, item.customAlbumNickname)
-        } else {
-            val folders = settingsRepository.getFoldersForAccount(accountEmail)
-            val matchingFolder = folders.firstOrNull { f ->
-                f.enabled && f.targetAlbumMode != com.reiux.lumen.data.model.AlbumTargetMode.NONE &&
-                    com.reiux.lumen.util.FolderWatcherManager.isPathMatchingFolder(filePath, f)
-            }
-            if (matchingFolder != null) {
-                matchedFolderDisplayName = matchingFolder.displayName
-                Triple(matchingFolder.targetAlbumMode, matchingFolder.customAlbumName, matchingFolder.customAlbumNickname)
-            } else {
-                Triple(com.reiux.lumen.data.model.AlbumTargetMode.NONE, null, null)
-            }
-        }
-
-        if (albumMode == com.reiux.lumen.data.model.AlbumTargetMode.NONE) return
-
-        val rawTitle = when (albumMode) {
-            com.reiux.lumen.data.model.AlbumTargetMode.AUTO_FOLDER_NAME -> {
-                if (item.targetAlbumMode != com.reiux.lumen.data.model.AlbumTargetMode.NONE) {
-                    val currentMonth = java.text.SimpleDateFormat("MMM yyyy", java.util.Locale.US).format(java.util.Date())
-                    "Uploads $currentMonth"
-                } else {
-                    val folders = settingsRepository.getFoldersForAccount(accountEmail)
-                    val f = folders.firstOrNull { com.reiux.lumen.util.FolderWatcherManager.isPathMatchingFolder(filePath, it) }
-                    f?.displayName ?: "Uploads"
+    private fun handlePostBackupDeletion(item: UploadItem, file: File, opId: String) {
+        postBackupCleaner.handlePostBackupDeletion(item, file, opId) { canonicalTargetPath ->
+            synchronized(_queue) {
+                _queue.value.any { other ->
+                    if (other.id == item.id || !isInFlightStatus(other.status)) return@any false
+                    PostBackupCleaner.canonicalize(File(other.originalFilePath ?: other.filePath)) == canonicalTargetPath
                 }
-            }
-            com.reiux.lumen.data.model.AlbumTargetMode.CUSTOM_NAME -> {
-                val fallback = matchedFolderDisplayName?.ifBlank { "Uploads" } ?: "Uploads"
-                customName?.ifBlank { fallback } ?: fallback
-            }
-            else -> return
-        }
-
-        val albumTitleOrKey = photosClient.resolveAlbumInput(rawTitle)
-        if (albumTitleOrKey.isBlank()) return
-
-        val keyRegex = Regex("AF1Qip[A-Za-z0-9_-]+")
-        
-        fun handle404(e: Exception) {
-            val msg = e.message ?: ""
-            if (msg.contains("404") || msg.contains("Requested entity was not found") || msg.contains("NOT_FOUND")) {
-                LumenLogger.e("UploadEngine", opId = opId) { "Target album no longer exists in Google Photos!" }
-                if (rawTitle.isNotBlank()) {
-                    settingsRepository.markAlbumMissing(accountEmail, rawTitle)
-                }
-                synchronized(_queue) {
-                    val folders = settingsRepository.getFoldersForAccount(accountEmail)
-                    _queue.value = _queue.value.map { qItem ->
-                        val sameAccount = (qItem.accountEmail ?: accountEmail).equals(accountEmail, ignoreCase = true)
-                        val isPending = qItem.status == UploadStatus.QUEUED
-                        val matchesDirect = qItem.customAlbumName == rawTitle || qItem.customAlbumNickname == rawTitle
-                        val qCheckPath = qItem.originalFilePath ?: qItem.filePath
-                        val matchesFolder = qItem.targetAlbumMode == com.reiux.lumen.data.model.AlbumTargetMode.NONE &&
-                            folders.any { f ->
-                                f.enabled && (f.customAlbumName == rawTitle || f.customAlbumNickname == rawTitle) &&
-                                    com.reiux.lumen.util.FolderWatcherManager.isPathMatchingFolder(qCheckPath, f)
-                            }
-                        if (sameAccount && isPending && (matchesDirect || matchesFolder)) {
-                            qItem.copy(
-                                status = UploadStatus.STOPPED,
-                                error = "Album not found in Google Photos"
-                            )
-                        } else {
-                            qItem
-                        }
-                    }
-                }
-                throw IOException("Target album no longer exists in Google Photos")
-            }
-        }
-
-        if (albumTitleOrKey.startsWith("AF1Qip") || keyRegex.matches(albumTitleOrKey)) {
-            LumenLogger.i("UploadEngine", opId = opId) { "Adding mediaKey=$mediaKey to direct albumMediaKey=$albumTitleOrKey for account $accountEmail..." }
-            try {
-                photosClient.addMediaToAlbum(token, albumTitleOrKey, listOf(mediaKey), opId = opId)
-                if (customNickname != null) {
-                    settingsRepository.saveAlbumMediaKey(accountEmail, customNickname, albumTitleOrKey)
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                handle404(e)
-                throw e
-            }
-            return
-        }
-
-        var albumMediaKey = settingsRepository.getAlbumMediaKey(accountEmail, albumTitleOrKey)
-        if (albumMediaKey != null && !albumMediaKey.startsWith("AF1Qip") && !keyRegex.matches(albumMediaKey)) {
-            albumMediaKey = null
-        }
-
-        if (albumMediaKey.isNullOrEmpty()) {
-            val lockKey = "${accountEmail.lowercase()}:${albumTitleOrKey.lowercase().trim()}"
-            val mutex = albumCreationLocks.computeIfAbsent(lockKey) { Mutex() }
-            
-            mutex.withLock {
-                albumMediaKey = settingsRepository.getAlbumMediaKey(accountEmail, albumTitleOrKey)
-                if (albumMediaKey != null && !albumMediaKey.startsWith("AF1Qip") && !keyRegex.matches(albumMediaKey)) {
-                    albumMediaKey = null
-                }
-
-                if (albumMediaKey.isNullOrEmpty()) {
-                    val existingAlbums = try {
-                        photosClient.listAlbums(token, opId = opId)
-                    } catch (ce: CancellationException) {
-                        throw ce
-                    } catch (ae: com.reiux.lumen.util.AuthFailureException) {
-                        if (ae.kind == AuthFailureKind.TOKEN_EXPIRED ||
-                            ae.kind == AuthFailureKind.SIGN_IN_REQUIRED ||
-                            ae.kind == AuthFailureKind.ACCOUNT_RESTRICTED ||
-                            ae.kind == AuthFailureKind.RATE_LIMITED ||
-                            ae.kind == AuthFailureKind.TRANSIENT
-                        ) {
-                            throw ae
-                        }
-                        emptyList()
-                    } catch (ioe: IOException) {
-                        if (ioe.message?.contains("403") == true) emptyList() else throw ioe
-                    }
-
-                    val matchedAlbum = existingAlbums.firstOrNull { it.title.equals(albumTitleOrKey, ignoreCase = true) }
-                    if (matchedAlbum != null) {
-                        LumenLogger.i("UploadEngine", opId = opId) { "Found existing Google Photos album '${matchedAlbum.title}' albumMediaKey=${matchedAlbum.mediaKey} for account $accountEmail" }
-                        val mKey = matchedAlbum.mediaKey
-                        albumMediaKey = mKey
-                        settingsRepository.saveAlbumMediaKey(accountEmail, albumTitleOrKey, mKey)
-                        if (!customNickname.isNullOrBlank()) {
-                            settingsRepository.saveAlbumMediaKey(accountEmail, customNickname, mKey)
-                        }
-                    } else {
-                        LumenLogger.i("UploadEngine", opId = opId) { "Creating new Google Photos album '$albumTitleOrKey' with initial mediaKey=$mediaKey for account $accountEmail..." }
-                        try {
-                            val createdKey = photosClient.createAlbum(token, albumTitleOrKey, initialMediaKey = mediaKey, opId = opId)
-                            settingsRepository.saveAlbumMediaKey(accountEmail, albumTitleOrKey, createdKey)
-                            if (!customNickname.isNullOrBlank()) {
-                                settingsRepository.saveAlbumMediaKey(accountEmail, customNickname, createdKey)
-                            }
-                            return
-                        } catch (ce: CancellationException) {
-                            throw ce
-                        } catch (ae: com.reiux.lumen.util.AuthFailureException) {
-                            throw ae
-                        } catch (createErr: Exception) {
-                            LumenLogger.log(
-                                level = LogLevel.ERROR,
-                                tag = "UploadEngine",
-                                opId = opId,
-                                tr = createErr,
-                                fileName = item.fileName,
-                                userMessage = "Failed to create new album in Google Photos: ${createErr.message}"
-                            ) {
-                                "Failed to create new album '$albumTitleOrKey': ${createErr.message}"
-                            }
-                            throw IOException("Failed to create new album in Google Photos", createErr)
-                        }
-                    }
-                }
-            }
-        }
-
-        if (!albumMediaKey.isNullOrEmpty()) {
-            LumenLogger.i("UploadEngine", opId = opId) { "Adding mediaKey=$mediaKey to existing album '$albumTitleOrKey' albumMediaKey=$albumMediaKey..." }
-            try {
-                photosClient.addMediaToAlbum(token, albumMediaKey!!, listOf(mediaKey), opId = opId)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                handle404(e)
-                throw e
             }
         }
     }
 
-    private fun getItemStatus(id: String): UploadStatus? {
-        return synchronized(_queue) {
-            _queue.value.firstOrNull { it.id == id }?.status
+    private fun isInFlightStatus(status: UploadStatus): Boolean =
+        status == UploadStatus.QUEUED ||
+            status == UploadStatus.HASHING ||
+            status == UploadStatus.CHECKING ||
+            status == UploadStatus.UPLOADING ||
+            status == UploadStatus.COMMITTING
+
+    private fun hasEligibleQueuedItems(fallbackAccountEmail: String): Boolean = synchronized(_queue) {
+        _queue.value.any {
+            it.status == UploadStatus.QUEUED && peekAccountBlock(it.accountEmail ?: fallbackAccountEmail) == null
         }
+    }
+
+    private fun getActiveUploadingItem(): UploadItem? {
+        val q = _queue.value
+        return q.firstOrNull { it.status == UploadStatus.UPLOADING }
+            ?: q.firstOrNull { it.status == UploadStatus.COMMITTING }
+            ?: q.firstOrNull { it.status == UploadStatus.CHECKING }
+            ?: q.firstOrNull { it.status == UploadStatus.HASHING }
+    }
+
+    private fun getItemStatus(id: String): UploadStatus? = synchronized(_queue) {
+        _queue.value.firstOrNull { it.id == id }?.status
     }
 
     private fun updateItemStatus(id: String, status: UploadStatus) {
@@ -2061,9 +1638,7 @@ class UploadRepository(
                     it.copy(status = status)
                 } else it
             }
-            if (changed) {
-                _currentUploadingItem.value = getActiveUploadingItem()
-            }
+            if (changed) _currentUploadingItem.value = getActiveUploadingItem()
         }
     }
 
@@ -2097,11 +1672,8 @@ class UploadRepository(
             }
             _currentUploadingItem.value = getActiveUploadingItem()
         }
-        if (isSkipped) {
-            _skippedCount.update { it + 1 }
-        } else {
-            _completedCount.update { it + 1 }
-        }
+        syncPendingItemsToDb(listOf(id))
+        if (isSkipped) _skippedCount.update { it + 1 } else _completedCount.update { it + 1 }
     }
 
     private fun updateItemError(id: String, error: String) {
@@ -2112,121 +1684,7 @@ class UploadRepository(
             }
             _currentUploadingItem.value = getActiveUploadingItem()
         }
-    }
-
-    private fun handlePostBackupDeletion(item: UploadItem, file: File, opId: String) {
-        // Clean up temporary staging cache copy if this item was staged
-        MediaFileReader.cleanupStagedFile(context, file)
-
-        if (!item.allowDeleteAfterBackup) return
-
-        val deleteAfterBackupSetting = settingsRepository.settings.value.deleteAfterBackup
-        val configuredFolders = settingsRepository.getAllFolders()
-        if (!deleteAfterBackupSetting && configuredFolders.none { it.enabled && it.deleteAfterBackup }) return
-
-        val targetPath = item.originalFilePath ?: item.filePath
-        val stagingDir = File(context.cacheDir, "staging")
-        val stagingDirCanonicalPrefix = try {
-            stagingDir.canonicalPath.trimEnd('/') + "/"
-        } catch (_: Exception) {
-            stagingDir.absolutePath.trimEnd('/') + "/"
-        }
-
-        if (!isEligibleForPostBackupDeletion(
-                item = item,
-                targetPath = targetPath,
-                configuredFolders = configuredFolders,
-                deleteAfterBackupSetting = deleteAfterBackupSetting,
-                stagingDirCanonicalPrefix = stagingDirCanonicalPrefix
-            )
-        ) {
-            LumenLogger.d("UploadEngine", opId = opId) {
-                "Skipping post-backup deletion for '${item.fileName}' (outside configured enabled folder scope)"
-            }
-            return
-        }
-
-        val targetFile = File(targetPath)
-        val canonicalTargetPath = try {
-            targetFile.canonicalPath
-        } catch (_: Exception) {
-            targetFile.absolutePath
-        }.replace('\\', '/')
-
-        val hasOtherPendingForSameFile = synchronized(_queue) {
-            _queue.value.any { other ->
-                if (other.id == item.id) return@any false
-                val isPending = other.status == UploadStatus.QUEUED ||
-                    other.status == UploadStatus.HASHING ||
-                    other.status == UploadStatus.CHECKING ||
-                    other.status == UploadStatus.UPLOADING ||
-                    other.status == UploadStatus.COMMITTING
-                if (!isPending) return@any false
-                val otherTargetPath = other.originalFilePath ?: other.filePath
-                val otherCanonical = try {
-                    File(otherTargetPath).canonicalPath
-                } catch (_: Exception) {
-                    File(otherTargetPath).absolutePath
-                }.replace('\\', '/')
-                otherCanonical == canonicalTargetPath
-            }
-        }
-        if (hasOtherPendingForSameFile) {
-            LumenLogger.d("UploadEngine", opId = opId) {
-                "Skipping post-backup deletion for '${item.fileName}' (another active queue item references the same file)"
-            }
-            return
-        }
-
-        val blockedByOtherAccountFolder = configuredFolders.any { otherFolder ->
-            otherFolder.enabled &&
-                !otherFolder.accountEmail.equals(item.accountEmail, ignoreCase = true) &&
-                !deleteAfterBackupSetting &&
-                !otherFolder.deleteAfterBackup &&
-                com.reiux.lumen.util.FolderWatcherManager.isPathMatchingFolder(targetPath, otherFolder)
-        }
-        if (blockedByOtherAccountFolder) {
-            LumenLogger.d("UploadEngine", opId = opId) {
-                "Skipping post-backup deletion for '${item.fileName}' (another account's enabled folder has deleteAfterBackup disabled)"
-            }
-            return
-        }
-
-        if (targetFile.exists()) {
-            try {
-                val deleted = targetFile.delete()
-                LumenLogger.log(
-                    level = LogLevel.INFO,
-                    tag = "UploadEngine",
-                    opId = opId,
-                    fileName = item.fileName,
-                    userMessage = "Post-backup original file deletion: deleted=$deleted"
-                ) {
-                    "Post-backup original file deletion: path=$targetPath deleted=$deleted"
-                }
-                if (deleted) {
-                    try {
-                        android.media.MediaScannerConnection.scanFile(
-                            context,
-                            arrayOf(targetPath),
-                            null,
-                            null
-                        )
-                    } catch (_: Exception) {}
-                }
-            } catch (delEx: Exception) {
-                LumenLogger.log(
-                    level = LogLevel.WARN,
-                    tag = "UploadEngine",
-                    opId = opId,
-                    tr = delEx,
-                    fileName = item.fileName,
-                    userMessage = "Failed to delete original file after backup"
-                ) {
-                    "Failed to delete original file after backup: path=$targetPath"
-                }
-            }
-        }
+        syncPendingItemsToDb(listOf(id))
     }
 
     companion object {
@@ -2238,40 +1696,13 @@ class UploadRepository(
             configuredFolders: List<BackupFolder>,
             deleteAfterBackupSetting: Boolean,
             stagingDirCanonicalPrefix: String
-        ): Boolean {
-            if (!item.allowDeleteAfterBackup) return false
-            if (targetPath.isBlank()) return false
-
-            val targetFile = File(targetPath)
-            try {
-                if (java.nio.file.Files.isSymbolicLink(targetFile.toPath())) return false
-            } catch (_: Exception) {}
-            val canonicalTargetPath = try {
-                targetFile.canonicalPath
-            } catch (_: Exception) {
-                targetFile.absolutePath
-            }
-            val cleanCanonical = canonicalTargetPath.replace('\\', '/')
-            val cleanRaw = targetPath.replace('\\', '/')
-            val cleanStagingPrefix = stagingDirCanonicalPrefix.replace('\\', '/').trimEnd('/')
-            if (cleanStagingPrefix.isNotEmpty() &&
-                (cleanCanonical == cleanStagingPrefix || cleanCanonical.startsWith("$cleanStagingPrefix/"))
-            ) {
-                return false
-            }
-            if (cleanCanonical.contains("/cache/staging/") || cleanRaw.contains("/cache/staging/")) {
-                return false
-            }
-
-            return configuredFolders.any { folder ->
-                if (!folder.enabled) return@any false
-                if (!deleteAfterBackupSetting && !folder.deleteAfterBackup) return@any false
-                val accountMatches = !folder.accountEmail.isNullOrBlank() &&
-                    !item.accountEmail.isNullOrBlank() &&
-                    folder.accountEmail.equals(item.accountEmail, ignoreCase = true)
-                accountMatches && com.reiux.lumen.util.FolderWatcherManager.isPathMatchingFolder(targetPath, folder)
-            }
-        }
+        ): Boolean = PostBackupCleaner.isEligibleForPostBackupDeletion(
+            item = item,
+            targetPath = targetPath,
+            configuredFolders = configuredFolders,
+            deleteAfterBackupSetting = deleteAfterBackupSetting,
+            stagingDirCanonicalPrefix = stagingDirCanonicalPrefix
+        )
 
         internal fun computeAlbumSyncBatches(mediaKeys: List<String>, batchSize: Int = ALBUM_SYNC_BATCH_SIZE): List<List<String>> {
             if (mediaKeys.isEmpty()) return emptyList()
@@ -2281,7 +1712,7 @@ class UploadRepository(
 
         internal fun shouldAttemptCommitRecovery(error: Throwable, status: UploadStatus?): Boolean {
             if (status != UploadStatus.COMMITTING) return false
-            if (error is com.reiux.lumen.util.AuthFailureException) {
+            if (error is AuthFailureException) {
                 val kind = error.kind
                 if (kind == AuthFailureKind.ACCOUNT_RESTRICTED ||
                     kind == AuthFailureKind.SIGN_IN_REQUIRED ||

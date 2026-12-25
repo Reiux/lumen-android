@@ -1059,7 +1059,8 @@ class SecurityAuditRun2FixesTest {
             runBlocking {
                 updateRepo.downloadUpdate(
                     "https://github.com/Reiux/lumen-android/releases/download/v9.9.9/lumen-release.apk",
-                    destApk
+                    destApk,
+                    expectedSha256Override = "a".repeat(64)
                 ).collect()
             }
             fail("Expected IOException for oversized APK contentLength")

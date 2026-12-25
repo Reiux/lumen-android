@@ -120,7 +120,7 @@ class UpdateCheckWorker(
         )
 
         val notif = NotificationCompat.Builder(context, channelId)
-            .setSmallIcon(R.drawable.ic_launcher_monochrome)
+            .setSmallIcon(R.drawable.ic_lumen_glyph)
             .setContentTitle("Lumen Update Available")
             .setContentText("Version $newVersion is available. Tap to update.")
             .setContentIntent(pendingIntent)

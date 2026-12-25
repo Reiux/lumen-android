@@ -21,7 +21,6 @@ data class ClassifiedError(
 object ErrorClassifier {
 
     fun classify(throwable: Throwable?, httpCode: Int? = null, rawErrorMsg: String? = null): ClassifiedError {
-        // 1. By AuthFailureException kind
         if (throwable is AuthFailureException) {
             return when (throwable.kind) {
                 AuthFailureKind.SIGN_IN_REQUIRED, AuthFailureKind.TOKEN_EXPIRED -> ClassifiedError(
@@ -52,7 +51,6 @@ object ErrorClassifier {
             }
         }
 
-        // 2. By exception type
         if (throwable is SocketTimeoutException) {
             return ClassifiedError(
                 reasonCode = "NETWORK_TIMEOUT",
@@ -82,7 +80,6 @@ object ErrorClassifier {
             )
         }
 
-        // 3. By HTTP status code (httpCode parameter or explicit HTTP 3-digit status in message)
         val errorText = "${throwable?.message ?: ""} ${rawErrorMsg ?: ""}"
         val parsedHttpCode = httpCode ?: run {
             val match = Regex("""\bHTTP\s+(\d{3})\b""", RegexOption.IGNORE_CASE).find(errorText)
@@ -140,8 +137,6 @@ object ErrorClassifier {
                 )
             }
         }
-
-        // 4. Exact phrases produced by our own code
 
         if (errorText.contains("Hash calculation failed", ignoreCase = true) ||
             errorText.contains("File integrity check failed", ignoreCase = true)
