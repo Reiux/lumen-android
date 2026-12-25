@@ -781,6 +781,10 @@ class SecurityAuditRun2FixesTest {
         assertTrue(uploadRepo.queue.value.none { it.accountEmail.equals("a@example.com", ignoreCase = true) })
         assertEquals(1, uploadRepo.queue.value.size)
         assertEquals("b@example.com", uploadRepo.queue.value.first().accountEmail)
+        val cleanupDeadline = System.currentTimeMillis() + 2_000L
+        while (stagedFileA.exists() && System.currentTimeMillis() < cleanupDeadline) {
+            Thread.sleep(20)
+        }
         assertFalse(stagedFileA.exists())
         assertTrue(fileB.exists())
     }

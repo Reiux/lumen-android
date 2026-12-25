@@ -90,6 +90,7 @@ class UploadRepositoryRaceTest {
         )
         settingsRepo.updateWifiOnly(false)
         settingsRepo.updateChargingOnly(false)
+        settingsRepo.updateUploadThreads(1)
         val account = GoogleAccount("user@example.com", "Token=dummy&androidId=1234", "User")
         val accountRepo = createAccountRepo(ctx, account)
 

@@ -1536,6 +1536,16 @@ class UploadRepository(
         }
     }
 
+    private fun blockAndRethrowIfBlocking(accountEmail: String, error: AuthFailureException) {
+        if (error.kind == AuthFailureKind.SIGN_IN_REQUIRED ||
+            error.kind == AuthFailureKind.ACCOUNT_RESTRICTED ||
+            error.kind == AuthFailureKind.RATE_LIMITED
+        ) {
+            triggerAccountBlock(accountEmail, error.kind, error.rawDetail, error.retryAfterSec)
+            throw error
+        }
+    }
+
     private suspend fun handleRemoteDedupAuthFailure(
         error: AuthFailureException,
         tokenProvider: suspend () -> String,
@@ -1545,17 +1555,12 @@ class UploadRepository(
         onNetworkError: (Exception) -> Unit
     ): String? {
         if (error.kind == AuthFailureKind.TOKEN_EXPIRED) {
+            if (getAccountBlock(accountEmail) != null) throw error
             authClient.invalidateCache(accountEmail)
             return try {
                 photosClient.findRemoteMediaByHash(tokenProvider(), sha1Bytes, opId)
             } catch (retryErr: AuthFailureException) {
-                if (retryErr.kind == AuthFailureKind.SIGN_IN_REQUIRED ||
-                    retryErr.kind == AuthFailureKind.ACCOUNT_RESTRICTED ||
-                    retryErr.kind == AuthFailureKind.RATE_LIMITED
-                ) {
-                    triggerAccountBlock(accountEmail, retryErr.kind, retryErr.rawDetail, retryErr.retryAfterSec)
-                    throw retryErr
-                }
+                blockAndRethrowIfBlocking(accountEmail, retryErr)
                 null
             } catch (retryErr: Exception) {
                 if (retryErr is CancellationException) throw retryErr
@@ -1563,13 +1568,7 @@ class UploadRepository(
                 null
             }
         }
-        if (error.kind == AuthFailureKind.SIGN_IN_REQUIRED ||
-            error.kind == AuthFailureKind.ACCOUNT_RESTRICTED ||
-            error.kind == AuthFailureKind.RATE_LIMITED
-        ) {
-            triggerAccountBlock(accountEmail, error.kind, error.rawDetail, error.retryAfterSec)
-            throw error
-        }
+        blockAndRethrowIfBlocking(accountEmail, error)
         return null
     }
 
