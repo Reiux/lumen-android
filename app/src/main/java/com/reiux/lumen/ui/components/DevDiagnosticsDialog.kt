@@ -5,6 +5,8 @@ import android.os.Environment
 import com.reiux.lumen.util.MediaPermissionState
 import com.reiux.lumen.util.mediaPermissionState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -261,7 +263,9 @@ fun DevDiagnosticsDialog(
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.tertiaryContainer,
-                    modifier = Modifier.size(40.dp)
+                    modifier = Modifier
+                        .size(40.dp)
+                        .devSecretUnlockAllThemesTap(context)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
@@ -514,6 +518,28 @@ private fun DiagnosticTestCard(test: DiagnosticTest) {
                     fontSize = 11.sp
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun Modifier.devSecretUnlockAllThemesTap(context: android.content.Context): Modifier {
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val tapState = remember { LongArray(2) }
+    return this.clickable(interactionSource = interactionSource, indication = null) {
+        val now = System.currentTimeMillis()
+        tapState[0] = if (now - tapState[1] <= 1_500L) tapState[0] + 1L else 1L
+        tapState[1] = now
+        if (tapState[0] >= 7L) {
+            tapState[0] = 0L
+            (context.applicationContext as? com.reiux.lumen.LumenApplication)
+                ?.settingsRepository
+                ?.unlockAllThemes()
+            try {
+                haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+            } catch (_: Exception) {}
+            android.widget.Toast.makeText(context, "All themes unlocked", android.widget.Toast.LENGTH_SHORT).show()
         }
     }
 }

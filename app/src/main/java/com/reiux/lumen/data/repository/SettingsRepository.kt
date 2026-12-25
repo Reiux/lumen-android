@@ -388,23 +388,14 @@ class SettingsRepository(
         if (oldTotal < 100 && newTotal >= 100 && !prefs.getBoolean(KEY_MILESTONE_100_SHOWN, false)) {
             milestoneTriggered = 100
             editor.putBoolean(KEY_MILESTONE_100_SHOWN, true)
-        } else if (oldTotal < PRISM_AUTO_UNLOCK_MILESTONE && newTotal >= PRISM_AUTO_UNLOCK_MILESTONE && !prefs.getBoolean(KEY_MILESTONE_1000_SHOWN, false)) {
-            milestoneTriggered = PRISM_AUTO_UNLOCK_MILESTONE.toInt()
+        } else if (oldTotal < 1000 && newTotal >= 1000 && !prefs.getBoolean(KEY_MILESTONE_1000_SHOWN, false)) {
+            milestoneTriggered = 1000
             editor.putBoolean(KEY_MILESTONE_1000_SHOWN, true)
         } else if (oldTotal < 10000 && newTotal >= 10000 && !prefs.getBoolean(KEY_MILESTONE_10000_SHOWN, false)) {
             milestoneTriggered = 10000
             editor.putBoolean(KEY_MILESTONE_10000_SHOWN, true)
         }
-
-        // Prestige auto-unlock: hitting 1,000 real backups permanently unlocks Prism without switching themes mid-upload.
-        val unlockedPrismNow = newTotal >= PRISM_AUTO_UNLOCK_MILESTONE && !prefs.getBoolean(KEY_UNLOCKED_PRISM, false)
-        if (unlockedPrismNow) {
-            editor.putBoolean(KEY_UNLOCKED_PRISM, true)
-        }
         editor.apply()
-        if (unlockedPrismNow) {
-            _settings.update { it.copy(unlockedPrismTheme = true) }
-        }
 
         return Pair(newTotal, milestoneTriggered)
     }
@@ -973,6 +964,25 @@ class SettingsRepository(
         }
     }
 
+    fun unlockAllThemes() = synchronized(prefsLock) {
+        prefs.edit()
+            .putBoolean(KEY_UNLOCKED_PRISM, true)
+            .putBoolean(KEY_UNLOCKED_MATRIX, true)
+            .putBoolean(KEY_UNLOCKED_SPOOKY, true)
+            .putBoolean(KEY_UNLOCKED_XMAS, true)
+            .putBoolean(KEY_UNLOCKED_NEWYR, true)
+            .apply()
+        _settings.update {
+            it.copy(
+                unlockedPrismTheme = true,
+                unlockedMatrixTheme = true,
+                unlockedSpookyTheme = true,
+                unlockedXmasTheme = true,
+                unlockedNewYrTheme = true
+            )
+        }
+    }
+
     fun updateHasAcknowledgedAccountRisk(acknowledged: Boolean) = synchronized(prefsLock) {
         prefs.edit().putBoolean(KEY_HAS_ACKNOWLEDGED_ACCOUNT_RISK, acknowledged).apply()
         LumenLogger.i("Settings") { "hasAcknowledgedAccountRisk changed: $acknowledged" }
@@ -1384,8 +1394,7 @@ class SettingsRepository(
         private const val KEY_TRIP_ALBUM_ACCOUNT = "trip_album_account"
         private const val KEY_DISMISSED_YEAR_IN_LUMEN_YEAR = "dismissed_year_in_lumen_year"
 
-        const val PRISM_OVERDRIVE_MIN_BACKUPS = 500L
-        const val PRISM_AUTO_UNLOCK_MILESTONE = 1000L
+        const val PRISM_OVERDRIVE_MIN_BACKUPS = 5_000L
 
         internal val ALBUM_MEDIA_KEY_REGEX = Regex("^AF1Qip[A-Za-z0-9_-]{8,128}$")
 

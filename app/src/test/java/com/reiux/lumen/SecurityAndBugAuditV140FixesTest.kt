@@ -440,21 +440,36 @@ class SecurityAndBugAuditV140FixesTest {
     }
 
     @Test
-    fun prismPrestigeMilestoneUnlocksAt1000RealUploadsAndTracksLifetimeCount() {
+    fun prismUnlockRequires5000BackupsAndStaysOptIn() {
         val ctx = FakeContext()
         val repo = SettingsRepository(ctx, ctx.getSharedPreferences("prism_prestige", Context.MODE_PRIVATE))
         assertFalse(repo.settings.value.unlockedPrismTheme)
-        assertEquals(500L, SettingsRepository.PRISM_OVERDRIVE_MIN_BACKUPS)
+        assertEquals(5_000L, SettingsRepository.PRISM_OVERDRIVE_MIN_BACKUPS)
 
         val (after999, m999) = repo.recordRealUploads(999)
         assertEquals(999L, after999)
-        assertEquals(999L, repo.getLifetimeUploads())
         assertEquals(100, m999)
         assertFalse("Prism must not auto-unlock before 1,000 uploads", repo.settings.value.unlockedPrismTheme)
 
         val (after1000, m1000) = repo.recordRealUploads(1)
         assertEquals(1000L, after1000)
         assertEquals(1000, m1000)
-        assertTrue("Prism must auto-unlock permanently at 1,000 real uploads", repo.settings.value.unlockedPrismTheme)
+        assertFalse("Prism must not auto-unlock at 1,000 uploads", repo.settings.value.unlockedPrismTheme)
+
+        val (after5000, _) = repo.recordRealUploads(4000)
+        assertEquals(5000L, after5000)
+        assertEquals(5000L, repo.getLifetimeUploads())
+        assertFalse("Prism must stay opt-in even after 5,000 uploads", repo.settings.value.unlockedPrismTheme)
+
+        repo.unlockPrismTheme()
+        assertTrue("Explicit opt-in unlock must persist Prism", repo.settings.value.unlockedPrismTheme)
+
+        val repo2 = SettingsRepository(ctx, ctx.getSharedPreferences("dev_all_themes", Context.MODE_PRIVATE))
+        repo2.unlockAllThemes()
+        assertTrue(repo2.settings.value.unlockedPrismTheme)
+        assertTrue(repo2.settings.value.unlockedMatrixTheme)
+        assertTrue(repo2.settings.value.unlockedSpookyTheme)
+        assertTrue(repo2.settings.value.unlockedXmasTheme)
+        assertTrue(repo2.settings.value.unlockedNewYrTheme)
     }
 }
