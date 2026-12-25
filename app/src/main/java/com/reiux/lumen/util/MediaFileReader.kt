@@ -1338,10 +1338,10 @@ object MediaFileReader {
             val stagingRoot = File(context.cacheDir, "staging")
             val entries = stagingRoot.takeIf { it.exists() && it.isDirectory }?.listFiles() ?: return
             val activeSnapshot = activeStagingDirs.toSet()
-            val protectedCanonical = protectedPaths.map { canonicalTrimmed(File(it)) }.toSet()
-            val protectedAbs = protectedPaths.map { it.trimEnd('/') }.toSet()
+            val protectedCanonical = protectedPaths.mapTo(mutableSetOf()) { canonicalTrimmed(File(it)) }
+            val protectedAbsolute = protectedPaths.mapTo(mutableSetOf()) { it.trimEnd('/') }
             for (entry in entries) {
-                deleteIfStaleUnprotected(entry, olderThanMillis, activeSnapshot, protectedCanonical, protectedAbs)
+                deleteIfStaleUnprotected(entry, olderThanMillis, activeSnapshot, protectedCanonical, protectedAbsolute)
             }
         }
     }
@@ -1351,21 +1351,35 @@ object MediaFileReader {
         olderThanMillis: Long,
         activeSnapshot: Set<String>,
         protectedCanonical: Set<String>,
-        protectedAbs: Set<String>
+        protectedAbsolute: Set<String>
     ) {
         try {
             val canon = entry.canonicalPath
             val canonTrimmed = canonicalTrimmed(entry)
-            val abs = entry.absolutePath.trimEnd('/')
             val isActive = canon in activeSnapshot || canonTrimmed in activeSnapshot
-            val isPersisted = canonTrimmed in protectedCanonical ||
-                abs in protectedAbs ||
-                protectedCanonical.any { it.startsWith("$canonTrimmed/") } ||
-                protectedAbs.any { it.startsWith("$abs/") }
-            if (!isActive && !isPersisted && entry.lastModified() < olderThanMillis) {
+            val isProtected = isProtectedStagingEntry(canonTrimmed, entry.absolutePath, protectedCanonical, protectedAbsolute)
+            if (!isActive && !isProtected && entry.lastModified() < olderThanMillis) {
                 entry.deleteRecursively()
             }
         } catch (_: Exception) {}
+    }
+
+    /**
+     * True when a staging entry (a directory or file) holds something a queued upload
+     * still needs. Protected paths are compared both canonical and absolute, and a
+     * path protects its parent entries, since the sweep walks the staging root's children.
+     */
+    internal fun isProtectedStagingEntry(
+        entryCanonical: String,
+        entryAbsolute: String,
+        protectedCanonical: Set<String>,
+        protectedAbsolute: Set<String>
+    ): Boolean {
+        val canon = entryCanonical.trimEnd('/')
+        val abs = entryAbsolute.trimEnd('/')
+        if (canon.isEmpty() || abs.isEmpty()) return false
+        return protectedCanonical.any { it == canon || it.startsWith("$canon/") } ||
+            protectedAbsolute.any { it == abs || it.startsWith("$abs/") }
     }
 
     fun cleanupStagedFile(context: Context, file: File) {

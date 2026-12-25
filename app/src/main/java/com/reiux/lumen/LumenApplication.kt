@@ -110,7 +110,8 @@ class LumenApplication : Application() {
                 MediaFileReader.cleanupStaleStagingOnStartup(
                     this@LumenApplication,
                     appStartMillis - 5_000L,
-                    protectedPaths = persistedQueuePaths
+                    // Never sweep staged sources still referenced by persisted or live queues.
+                    protectedPaths = persistedQueuePaths + uploadRepository.queue.value.map { it.filePath }
                 )
             } catch (_: Exception) {}
             uploadRepository.recoverPersistedQueueOnStartup()

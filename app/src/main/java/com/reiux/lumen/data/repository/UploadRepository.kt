@@ -1022,12 +1022,36 @@ class UploadRepository(
         }
     }
 
+    private fun tryReadFirstCandidate(candidates: List<String>, fileName: String): Pair<File, String>? {
+        for (candidate in candidates) {
+            val file = MediaFileReader.getReadableFile(context, candidate, fileName)
+            if (file != null && file.exists() && file.length() > 0) return file to candidate
+            if (file != null && file.absolutePath != candidate) {
+                MediaFileReader.cleanupStagedFile(context, file)
+            }
+        }
+        return null
+    }
+
     private suspend fun resolveReadableFileForUpload(item: UploadItem, overallStartTime: Long, opId: String): File? {
-        // Retry reading the file up to 4 times (1s interval) to allow camera/writers to flush
-        var file: File? = null
+        // Retry reading up to 4 times (1s interval) to allow camera/writers to flush.
+        // If a staged cache copy disappeared (startup sweep or staging budget eviction),
+        // fall back to originalFilePath so retries recover instead of failing forever.
+        val readCandidates = buildList {
+            add(item.filePath)
+            item.originalFilePath?.takeIf { it.isNotBlank() && it != item.filePath }?.let { add(it) }
+        }
         for (attempt in 1..4) {
-            file = MediaFileReader.getReadableFile(context, item.filePath, item.fileName)
-            if (file != null && file.exists() && file.length() > 0) return file
+            val resolved = tryReadFirstCandidate(readCandidates, item.fileName)
+            if (resolved != null) {
+                val (file, readCandidate) = resolved
+                if (readCandidate != item.filePath) {
+                    LumenLogger.i("UploadEngine", opId = opId) {
+                        "Read '${item.fileName}' from its original path after the staged copy was gone"
+                    }
+                }
+                return file
+            }
             if (attempt < 4) {
                 LumenLogger.d("UploadEngine", opId = opId) { "File not ready, waiting for write flush (attempt $attempt/4)..." }
                 delay(1000)
@@ -1040,10 +1064,13 @@ class UploadRepository(
             opId = opId,
             fileName = item.fileName,
             userMessage = "File cannot be read after 4 attempts (elapsedMs=$elapsed)"
-        ) { "File cannot be read after 4 attempts: path=${item.filePath} elapsedMs=$elapsed" }
+        ) {
+            "File cannot be read after 4 attempts: path=${item.filePath} " +
+                "originalPath=${item.originalFilePath} elapsedMs=$elapsed"
+        }
         updateItemError(item.id, "File cannot be read")
-        MediaFileReader.cleanupStagedFile(context, File(item.filePath))
-        if (file != null && file.absolutePath != item.filePath) MediaFileReader.cleanupStagedFile(context, file)
+        // Never delete item.filePath here: a staged copy can be the only copy left,
+        // and removing it breaks retries. Staging budget reclaims old copies when needed.
         return null
     }
 
