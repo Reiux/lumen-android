@@ -1266,7 +1266,8 @@ object MediaFileReader {
     @JvmOverloads
     fun cleanupStaleStagingOnStartup(
         context: Context,
-        olderThanMillis: Long = System.currentTimeMillis() - 60L * 60L * 1000L
+        olderThanMillis: Long = System.currentTimeMillis() - 60L * 60L * 1000L,
+        protectedPaths: Set<String> = emptySet()
     ) {
         synchronized(stagingLock) {
             try {
@@ -1274,17 +1275,38 @@ object MediaFileReader {
                 if (!stagingRoot.exists() || !stagingRoot.isDirectory) return
                 val entries = stagingRoot.listFiles() ?: return
                 val activeSnapshot = activeStagingDirs.toSet()
+                val protectedCanonical = protectedPaths.mapTo(mutableSetOf()) { canonicalTrimmed(File(it)) }
+                val protectedAbsolute = protectedPaths.mapTo(mutableSetOf()) { it.trimEnd('/') }
                 for (entry in entries) {
                     try {
                         val canon = entry.canonicalPath
                         val canonTrimmed = canonicalTrimmed(entry)
                         if (canon in activeSnapshot || canonTrimmed in activeSnapshot) continue
+                        if (isProtectedStagingEntry(canonTrimmed, entry.absolutePath, protectedCanonical, protectedAbsolute)) continue
                         if (entry.lastModified() >= olderThanMillis) continue
                         entry.deleteRecursively()
                     } catch (_: Exception) {}
                 }
             } catch (_: Exception) {}
         }
+    }
+
+    /**
+     * True when a staging entry (a directory or file) holds something a queued upload
+     * still needs. Protected paths are compared both canonical and absolute, and a
+     * path protects its parent entries, since the sweep walks the staging root's children.
+     */
+    internal fun isProtectedStagingEntry(
+        entryCanonical: String,
+        entryAbsolute: String,
+        protectedCanonical: Set<String>,
+        protectedAbsolute: Set<String>
+    ): Boolean {
+        val canon = entryCanonical.trimEnd('/')
+        val abs = entryAbsolute.trimEnd('/')
+        if (canon.isEmpty() || abs.isEmpty()) return false
+        return protectedCanonical.any { it == canon || it.startsWith("$canon/") } ||
+            protectedAbsolute.any { it == abs || it.startsWith("$abs/") }
     }
 
     fun cleanupStagedFile(context: Context, file: File) {

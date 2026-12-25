@@ -938,13 +938,25 @@ class UploadRepository(
         }
         updateItemStatus(item.id, UploadStatus.HASHING)
 
-        // Retry reading the file up to 4 times (1s interval) to allow camera/writers to flush
+        // Retry reading the file up to 4 times (1s interval) to allow camera/writers to flush.
+        // A queued item can point at a staged cache copy that later disappeared (startup
+        // sweep, staging budget eviction), so fall back to the original media path kept on
+        // the item and stage again from there instead of failing forever.
+        val readCandidates = buildList {
+            add(item.filePath)
+            item.originalFilePath?.takeIf { it != item.filePath }?.let { add(it) }
+        }
         var file: File? = null
+        var readCandidate: String? = null
         for (attempt in 1..4) {
-            file = MediaFileReader.getReadableFile(context, item.filePath, item.fileName)
-            if (file != null && file.exists() && file.length() > 0) {
-                break
+            for (candidate in readCandidates) {
+                file = MediaFileReader.getReadableFile(context, candidate, item.fileName)
+                if (file != null && file.exists() && file.length() > 0) {
+                    readCandidate = candidate
+                    break
+                }
             }
+            if (readCandidate != null) break
             if (attempt < 4) {
                 LumenLogger.d("UploadEngine", opId = opId) {
                     "File not ready, waiting for write flush (attempt $attempt/4)..."
@@ -953,7 +965,7 @@ class UploadRepository(
             }
         }
 
-        if (file == null || !file.exists() || file.length() == 0L) {
+        if (file == null || readCandidate == null || !file.exists() || file.length() == 0L) {
             val elapsed = System.currentTimeMillis() - overallStartTime
             LumenLogger.log(
                 level = LogLevel.ERROR,
@@ -962,14 +974,23 @@ class UploadRepository(
                 fileName = item.fileName,
                 userMessage = "File cannot be read after 4 attempts (elapsedMs=$elapsed)"
             ) {
-                "File cannot be read after 4 attempts: path=${item.filePath} elapsedMs=$elapsed"
+                "File cannot be read after 4 attempts: path=${item.filePath} " +
+                    "originalPath=${item.originalFilePath} elapsedMs=$elapsed"
             }
             updateItemError(item.id, "File cannot be read")
-            MediaFileReader.cleanupStagedFile(context, File(item.filePath))
+            // Never delete item.filePath here: when it is a staged copy it can be the only
+            // copy left, and removing it makes every retry fail with the same error. The
+            // staging budget reclaims old copies when space is needed.
             if (file != null && file.absolutePath != item.filePath) {
                 MediaFileReader.cleanupStagedFile(context, file)
             }
             return
+        }
+
+        if (readCandidate != item.filePath) {
+            LumenLogger.i("UploadEngine", opId = opId) {
+                "Read '${item.fileName}' from its original path after the staged copy was gone"
+            }
         }
 
         val albumMatchPath = item.originalFilePath ?: item.filePath

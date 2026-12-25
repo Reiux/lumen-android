@@ -72,7 +72,9 @@ class LumenApplication : Application() {
             try {
                 com.reiux.lumen.util.MediaFileReader.cleanupStaleStagingOnStartup(
                     this@LumenApplication,
-                    appStartMillis - 5_000L
+                    appStartMillis - 5_000L,
+                    // Never sweep staged sources the live queue still references.
+                    protectedPaths = uploadRepository.queue.value.mapTo(mutableSetOf()) { it.filePath }
                 )
             } catch (_: Exception) {}
             try {
