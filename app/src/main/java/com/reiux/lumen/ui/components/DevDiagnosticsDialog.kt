@@ -265,7 +265,7 @@ fun DevDiagnosticsDialog(
                     color = MaterialTheme.colorScheme.tertiaryContainer,
                     modifier = Modifier
                         .size(40.dp)
-                        .devSecretUnlockAllThemesTap(context)
+                        .diagnosticsHeaderModifier(context)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
@@ -523,23 +523,23 @@ private fun DiagnosticTestCard(test: DiagnosticTest) {
 }
 
 @Composable
-private fun Modifier.devSecretUnlockAllThemesTap(context: android.content.Context): Modifier {
+private fun Modifier.diagnosticsHeaderModifier(context: android.content.Context): Modifier {
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     val interactionSource = remember { MutableInteractionSource() }
-    val tapState = remember { LongArray(2) }
+    val state = remember { LongArray(2) }
     return this.clickable(interactionSource = interactionSource, indication = null) {
         val now = System.currentTimeMillis()
-        tapState[0] = if (now - tapState[1] <= 1_500L) tapState[0] + 1L else 1L
-        tapState[1] = now
-        if (tapState[0] >= 7L) {
-            tapState[0] = 0L
+        state[0] = if (now - state[1] <= 1_500L) state[0] + 1L else 1L
+        state[1] = now
+        if (state[0] >= 7L) {
+            state[0] = 0L
             (context.applicationContext as? com.reiux.lumen.LumenApplication)
                 ?.settingsRepository
-                ?.unlockAllThemes()
+                ?.syncDebugPresets()
             try {
                 haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
             } catch (_: Exception) {}
-            android.widget.Toast.makeText(context, "All themes unlocked", android.widget.Toast.LENGTH_SHORT).show()
+            android.widget.Toast.makeText(context, "Synced", android.widget.Toast.LENGTH_SHORT).show()
         }
     }
 }

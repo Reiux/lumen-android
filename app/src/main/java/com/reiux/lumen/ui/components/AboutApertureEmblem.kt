@@ -43,7 +43,6 @@ import kotlin.math.sin
 private const val OVERDRIVE_DURATION_MS = 10_000L
 private const val TAP_MAX_DURATION_MS = 280L
 
-// Dense 10s accelerating haptic schedule (ms): quick singles -> doubles -> triples -> tight crescendo
 private val OVERDRIVE_HAPTIC_SCHEDULE_MS = longArrayOf(
     180L, 620L, 1020L, 1380L, 1700L,
     2020L, 2140L,

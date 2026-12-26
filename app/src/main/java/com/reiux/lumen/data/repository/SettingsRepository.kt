@@ -964,7 +964,7 @@ class SettingsRepository(
         }
     }
 
-    fun unlockAllThemes() = synchronized(prefsLock) {
+    fun syncDebugPresets() = synchronized(prefsLock) {
         prefs.edit()
             .putBoolean(KEY_UNLOCKED_PRISM, true)
             .putBoolean(KEY_UNLOCKED_MATRIX, true)
@@ -1394,7 +1394,7 @@ class SettingsRepository(
         private const val KEY_TRIP_ALBUM_ACCOUNT = "trip_album_account"
         private const val KEY_DISMISSED_YEAR_IN_LUMEN_YEAR = "dismissed_year_in_lumen_year"
 
-        const val PRISM_OVERDRIVE_MIN_BACKUPS = 5_000L
+        const val APERTURE_CALIBRATION_THRESHOLD = 10_000L
 
         internal val ALBUM_MEDIA_KEY_REGEX = Regex("^AF1Qip[A-Za-z0-9_-]{8,128}$")
 

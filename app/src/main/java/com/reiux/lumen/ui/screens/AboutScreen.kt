@@ -147,7 +147,7 @@ fun AboutScreen(
     }
 
     val handleApertureOverdrive: () -> Unit = {
-        val minRequired = com.reiux.lumen.data.repository.SettingsRepository.PRISM_OVERDRIVE_MIN_BACKUPS
+        val minRequired = com.reiux.lumen.data.repository.SettingsRepository.APERTURE_CALIBRATION_THRESHOLD
         if (unlockedPrismTheme || isMockMode || verifiedBackupCount >= minRequired) {
             onUnlockPrismTheme()
             showPrismBurst = true
