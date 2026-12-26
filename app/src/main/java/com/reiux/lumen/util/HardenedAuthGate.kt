@@ -32,16 +32,13 @@ object HardenedAuthGate {
     private val GATE_CHALLENGE = "lumen-gate".toByteArray(Charsets.UTF_8)
 
     fun canPromptDeviceAuth(context: Context): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false
         val keyguard = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
         if (keyguard?.isDeviceSecure != true) return false
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val bm = context.getSystemService(BiometricManager::class.java) ?: return false
-            val allowed = BiometricManager.Authenticators.BIOMETRIC_STRONG or
-                BiometricManager.Authenticators.DEVICE_CREDENTIAL
-            return bm.canAuthenticate(allowed) == BiometricManager.BIOMETRIC_SUCCESS
-        }
-        return true
+        val bm = context.getSystemService(BiometricManager::class.java) ?: return false
+        val allowed = BiometricManager.Authenticators.BIOMETRIC_STRONG or
+            BiometricManager.Authenticators.DEVICE_CREDENTIAL
+        return bm.canAuthenticate(allowed) == BiometricManager.BIOMETRIC_SUCCESS
     }
 
     fun authenticate(
@@ -51,15 +48,11 @@ object HardenedAuthGate {
         onAuthenticated: () -> Unit,
         onDenied: () -> Unit = {}
     ) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || !canPromptDeviceAuth(activity)) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || !canPromptDeviceAuth(activity)) {
             onAuthenticated()
             return
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            authenticateApi30Crypto(activity, title, subtitle, onAuthenticated, onDenied)
-        } else {
-            authenticateApi29(activity, title, subtitle, onAuthenticated, onDenied)
-        }
+        authenticateApi30Crypto(activity, title, subtitle, onAuthenticated, onDenied)
     }
 
     @RequiresApi(Build.VERSION_CODES.R)
@@ -101,37 +94,6 @@ object HardenedAuthGate {
         }
         try {
             prompt.authenticate(BiometricPrompt.CryptoObject(cipher), CancellationSignal(), executor, callback)
-        } catch (_: Exception) {
-            onDenied()
-        }
-    }
-
-    @RequiresApi(Build.VERSION_CODES.Q)
-    private fun authenticateApi29(
-        activity: Activity,
-        title: String,
-        subtitle: String,
-        onAuthenticated: () -> Unit,
-        onDenied: () -> Unit
-    ) {
-        @Suppress("DEPRECATION")
-        val prompt = BiometricPrompt.Builder(activity)
-            .setTitle(title)
-            .setSubtitle(subtitle)
-            .setDeviceCredentialAllowed(true)
-            .build()
-        val executor = ContextCompat.getMainExecutor(activity)
-        val callback = object : BiometricPrompt.AuthenticationCallback() {
-            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult?) {
-                onAuthenticated()
-            }
-
-            override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) {
-                onDenied()
-            }
-        }
-        try {
-            prompt.authenticate(CancellationSignal(), executor, callback)
         } catch (_: Exception) {
             onDenied()
         }
